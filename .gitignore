@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.vite/
+*.log
+.DS_Store
+
+# Legacy / backup folders & unrelated prototypes
+snow-craft-backup/
+snowcraft-remake/
+public/
+server.js
+frontwars-server.js

@@ -1,0 +1,172 @@
+// === CORE TYPES & ENUMS ===
+
+export interface Vector2D {
+  x: number;
+  y: number;
+}
+
+export type Team = 'player' | 'enemy';
+
+export enum UnitState {
+  Idle = 'idle',
+  Moving = 'moving',
+  Charging = 'charging',
+  Stunned = 'stunned',
+  KnockedOut = 'knockedOut'
+}
+
+export type ObstacleType = 'snowbank' | 'pinetree' | 'wall' | 'rock';
+
+export type GameMode = 'solo' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
+
+export type AIDifficulty = 'easy' | 'normal' | 'hard';
+
+export type AIState = 'SEEK_COVER' | 'PEEK_AND_AIM' | 'FLANK' | 'DODGE' | 'RETREAT' | 'GET_POWERUP' | 'BAIT_STRAFE' | 'CROSSFIRE_SYNC' | 'REPAIR_BARRIER' | 'TRENCH_DUCK' | 'RAID_RUSH';
+
+export type AIRole = 'distractor' | 'flanker' | 'artillery' | 'guardian' | 'sniper' | 'rusher' | 'vanguard' | 'engineer' | 'rifleman' | 'raider';
+
+export type PowerUpType = 'mega_snowball' | 'tri_shot' | 'snow_shield';
+
+export interface PowerUpItem {
+  id: number;
+  type: PowerUpType;
+  x: number;
+  y: number;
+  radius: number;
+  collected: boolean;
+  pulsePhase: number;
+}
+
+export interface MapDefinition {
+  id: number;
+  name: string;
+  nameUk: string;
+  surface: 'normal' | 'ice' | 'blizzard';
+  bgTop: string;
+  bgBottom: string;
+  windSpeed: number; // Horizontal drift in px/sec
+  hasIce: boolean;
+  iceBounds?: { cx: number; cy: number; rx: number; ry: number };
+  obstacles: Array<{
+    id: number;
+    type: ObstacleType;
+    x: number;
+    y: number;
+    w?: number;
+    h?: number;
+    r?: number;
+    maxHp?: number;
+  }>;
+}
+
+export interface AIDifficultyParams {
+  aimSpreadDeg: number;       // Accuracy error in degrees
+  predictiveAim: boolean;     // Whether bot leads moving targets
+  chargeDuration: number;     // Throw charge speed
+  dodgeChance: number;        // 0 to 1
+  dodgeDelayMin: number;      // Humanized reaction delay min in seconds (0.12s - 0.25s)
+  dodgeDelayMax: number;      // Humanized reaction delay max in seconds
+  fovDegrees: number;         // Field of view in degrees (e.g. 150)
+  jukeChance: number;         // Probability to juke/feint
+  repositionIntervalMin: number;
+  repositionIntervalMax: number;
+  aggression: number;         // 0 to 1 push aggressiveness
+  seekCoverChance: number;    // Probability to prioritize cover
+  anticipationChance: number; // Dodges when player starts aiming at them
+  powerupDesire: number;      // 0 to 1 willingness to fetch powerups
+}
+
+// Particle effect
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+// Network P2P synchronization types
+export interface UnitSyncData {
+  id: number;
+  team: Team;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  state: UnitState;
+  facing: number;
+  chargePower: number;
+  stunTimer: number;
+  isBot: boolean;
+  difficulty?: AIDifficulty;
+  role?: AIRole;
+  activePowerup?: PowerUpType | null;
+  speechText?: string | null;
+}
+
+export interface SnowballSyncData {
+  id: number;
+  cx: number;
+  cy: number;
+  cz: number;
+  groundY: number;
+  dead: boolean;
+  ownerTeam: Team;
+  isMega?: boolean;
+}
+
+export interface ObstacleSyncData {
+  id: number;
+  type: ObstacleType;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  radius?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface GameStateSync {
+  units: UnitSyncData[];
+  snowballs: SnowballSyncData[];
+  obstacles: ObstacleSyncData[];
+  powerups: Array<{ id: number; type: PowerUpType; x: number; y: number; collected: boolean }>;
+  playersAlive: number;
+  enemiesAlive: number;
+  gameOver: boolean;
+  winner: string | null;
+  mode: GameMode;
+  difficulty: AIDifficulty;
+  mapId: number;
+  windSpeed: number;
+  // Horde Mode extras
+  waveNumber?: number;
+  survivalTime?: number;
+  hordeScore?: number;
+  isHordeMode?: boolean;
+  // Defense Line extras
+  cannonRedHp?: number;
+  cannonGreenHp?: number;
+  nextReinforcementTimer?: number;
+  // Trench Warfare extras
+  alliedTickets?: number;
+  enemyTickets?: number;
+  suddenDeath?: boolean;
+}
+
+export type NetworkMessage =
+  | { type: 'LOBBY_UPDATE'; roomCode: string; mode: GameMode; difficulty: AIDifficulty; mapId: number; guestConnected: boolean }
+  | { type: 'START_MATCH'; mode: GameMode; difficulty: AIDifficulty; mapId: number }
+  | { type: 'STATE_SYNC'; state: GameStateSync }
+  | { type: 'INPUT_MOVE'; unitId: number; tx: number; ty: number }
+  | { type: 'INPUT_START_CHARGE'; unitId: number; aimX: number; aimY: number }
+  | { type: 'INPUT_UPDATE_CHARGE'; unitId: number; aimX: number; aimY: number }
+  | { type: 'INPUT_RELEASE_THROW'; unitId: number }
+  | { type: 'ACTIVATE_POWERUP'; unitId: number; powerup: PowerUpType }
+  | { type: 'RESTART_MATCH' };
