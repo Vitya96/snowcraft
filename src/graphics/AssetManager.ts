@@ -32,6 +32,7 @@ export interface UnitRenderData {
   hasRightArm?: boolean;
   isManningGun?: boolean;
   inTrenchBed?: boolean;
+  hpBarTimer?: number;
 }
 
 export interface CorpseRenderData {
@@ -79,32 +80,86 @@ export interface FlyingItem {
   life: number;
 }
 
+export interface FootstepMark {
+  x: number;
+  y: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+}
+
 export class AssetManager {
   public particles: Particle[] = [];
   public flyingDebris: FlyingItem[] = [];
+  public footsteps: FootstepMark[] = [];
 
   constructor() {}
 
   /**
-   * Spawns an explosion of snow particles on hit or impact
+   * Adds a subtle snow footprint left by moving units
    */
-  public spawnSnowPuff(x: number, y: number, count: number = 12, isMega: boolean = false): void {
-    const colors = isMega
-      ? ['#fef08a', '#fde047', '#38bdf8', '#ffffff']
-      : ['#ffffff', '#e2f0fc', '#cbe5fb', '#93c5fd'];
+  public addFootstep(x: number, y: number, angle: number): void {
+    this.footsteps.push({
+      x,
+      y,
+      angle,
+      life: 7.5,
+      maxLife: 7.5
+    });
+    if (this.footsteps.length > 180) {
+      this.footsteps.shift();
+    }
+  }
 
-    for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 40 + Math.random() * (isMega ? 160 : 100);
-      const life = 0.35 + Math.random() * 0.35;
+  /**
+   * Draws soft subtle footsteps in the snow
+   */
+  public drawFootsteps(ctx: CanvasRenderingContext2D): void {
+    if (this.footsteps.length === 0) return;
+    ctx.save();
+    for (const f of this.footsteps) {
+      const a = Math.max(0, f.life / f.maxLife);
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.angle);
+      ctx.globalAlpha = a * 0.36;
+      // Soft recessed snow print
+      ctx.fillStyle = '#B9D3E6';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 3.6, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Subtle snow rim highlight
+      ctx.globalAlpha = a * 0.28;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.ellipse(0.6, 0.8, 2.2, 1.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Spawns a cozy snow powder burst on hit or impact (4-6 soft white circles on standard hits)
+   */
+  public spawnSnowPuff(x: number, y: number, count: number = 5, isMega: boolean = false): void {
+    const actualCount = isMega ? Math.max(count, 12) : Math.max(4, Math.min(count, 6));
+    const colors = isMega
+      ? ['#fef08a', '#ffffff', '#e3eef8', '#b9d3e6']
+      : ['#ffffff', '#ffffff', '#f4f9fd', '#e3eef8'];
+
+    for (let i = 0; i < actualCount; i++) {
+      const angle = (Math.PI * 2 * i) / actualCount + (Math.random() - 0.5) * 0.55;
+      const speed = 28 + Math.random() * (isMega ? 120 : 58);
+      const life = 0.32 + Math.random() * 0.24;
 
       this.particles.push({
-        x,
-        y,
+        x: x + (Math.random() - 0.5) * 6,
+        y: y + (Math.random() - 0.5) * 4,
         vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 20,
-        size: 2.5 + Math.random() * (isMega ? 5 : 3.5),
-        alpha: 1,
+        vy: Math.sin(angle) * speed - 18,
+        size: isMega ? 4.5 + Math.random() * 4.5 : 4.0 + Math.random() * 3.8,
+        alpha: 0.92,
         color: colors[Math.floor(Math.random() * colors.length)],
         life,
         maxLife: life
@@ -239,6 +294,13 @@ export class AssetManager {
   }
 
   public updateParticles(dt: number): void {
+    for (let i = this.footsteps.length - 1; i >= 0; i--) {
+      this.footsteps[i].life -= dt;
+      if (this.footsteps[i].life <= 0) {
+        this.footsteps.splice(i, 1);
+      }
+    }
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -248,8 +310,10 @@ export class AssetManager {
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vy += 120 * dt; // gravity
-      p.alpha = p.life / p.maxLife;
+      p.vx *= 0.94;
+      p.vy += 85 * dt; // soft snow powder settle
+      p.size += dt * 3.5; // gentle puff expansion
+      p.alpha = (p.life / p.maxLife) * 0.9;
     }
 
     // Update Flying Debris (Hats and Boots with Arc Physics)
@@ -406,18 +470,18 @@ export class AssetManager {
 
     // 2. Soft ground shadow & Team Color Base Glow
     ctx.save();
-    ctx.globalAlpha = 0.25;
-    ctx.fillStyle = '#102a45';
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = '#1c3a56';
     ctx.beginPath();
-    ctx.ellipse(0, 16, 14, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 16, 14, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Vibrant Team Foot Under-Glow (Instant Red vs Green identification!)
+    // Subtle Team Foot Under-Glow (Red #D33636 vs Green #2E8B57)
     if (!isKnockedOut) {
-      ctx.globalAlpha = 0.42;
-      ctx.fillStyle = u.team === 'player' ? '#ef4444' : '#10b981';
+      ctx.globalAlpha = 0.32;
+      ctx.fillStyle = u.team === 'player' ? '#D33636' : '#2E8B57';
       ctx.beginPath();
-      ctx.ellipse(0, 16, 16, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 16, 15, 6.2, 0, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -477,33 +541,31 @@ export class AssetManager {
       ctx.fillRect(1 - legOffset, 13 + hopY, 5, 2);
     }
 
-    // 5. Puffer Winter Jacket (CRYSTAL-CLEAR RED vs GREEN TEAMS)
+    // 5. Warm Cozy Chibi Puffer Jacket (Red #D33636 vs Green #2E8B57)
     const isPlayer = u.team === 'player';
     const archetypeRole = u.archetypeRole;
     let jacketColor: string;
     let darkTrim: string;
 
     if (isPlayer) {
-      // === VIBRANT RED TEAM (ALLIES / PLAYER) ===
-      if (archetypeRole === 'guardian')      { jacketColor = '#b91c1c'; darkTrim = '#fee2e2'; }
-      else if (archetypeRole === 'sniper')   { jacketColor = '#991b1b'; darkTrim = '#fca5a5'; }
-      else if (archetypeRole === 'rusher')   { jacketColor = '#ef4444'; darkTrim = '#7f1d1d'; }
-      else if (archetypeRole === 'vanguard') { jacketColor = '#c1121f'; darkTrim = '#fde047'; }
-      else { jacketColor = '#dc2626'; darkTrim = '#991b1b'; }
+      // === RED TEAM (#D33636) ===
+      if (archetypeRole === 'guardian')      { jacketColor = '#B82828'; darkTrim = '#7F1818'; }
+      else if (archetypeRole === 'sniper')   { jacketColor = '#C22C2C'; darkTrim = '#851A1A'; }
+      else if (archetypeRole === 'rusher')   { jacketColor = '#E04242'; darkTrim = '#941E1E'; }
+      else { jacketColor = '#D33636'; darkTrim = '#8F1E1E'; }
     } else {
-      // === VIBRANT GREEN TEAM (ENEMIES) ===
-      if (archetypeRole === 'guardian')      { jacketColor = '#065f46'; darkTrim = '#d1fae5'; }
-      else if (archetypeRole === 'sniper')   { jacketColor = '#047857'; darkTrim = '#a7f3d0'; }
-      else if (archetypeRole === 'rusher')   { jacketColor = '#16a34a'; darkTrim = '#064e3b'; }
-      else if (archetypeRole === 'vanguard') { jacketColor = '#15803d'; darkTrim = '#fde047'; }
-      else { jacketColor = '#10b981'; darkTrim = '#064e3b'; }
+      // === GREEN TEAM (#2E8B57) ===
+      if (archetypeRole === 'guardian')      { jacketColor = '#237045'; darkTrim = '#15472B'; }
+      else if (archetypeRole === 'sniper')   { jacketColor = '#267A4B'; darkTrim = '#164F30'; }
+      else if (archetypeRole === 'rusher')   { jacketColor = '#369E63'; darkTrim = '#1D5C38'; }
+      else { jacketColor = '#2E8B57'; darkTrim = '#1B5936'; }
     }
 
     ctx.fillStyle = jacketColor;
     ctx.strokeStyle = darkTrim;
-    ctx.lineWidth = isHardBot ? 2.5 : 2;
+    ctx.lineWidth = isHardBot ? 2.2 : 1.8;
     ctx.beginPath();
-    ctx.roundRect(-12, -8, 24, 20, 6);
+    ctx.roundRect(-11.5, -7, 23, 18, 7);
     ctx.fill();
     ctx.stroke();
 
@@ -618,94 +680,114 @@ export class AssetManager {
     ctx.fill();
     ctx.stroke();
 
-    // 7. Head & Rosy Cheeks
-    ctx.fillStyle = '#ffd6a5';
-    ctx.strokeStyle = '#382b26';
+    // 7. Large Chibi Head & Rosy Cheeks
+    ctx.fillStyle = '#ffe0bd';
+    ctx.strokeStyle = '#5c3c28';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(0, -14, 9, 0, Math.PI * 2);
+    ctx.arc(0, -15.5, 10.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Rosy cheeks
-    ctx.fillStyle = 'rgba(244, 63, 94, 0.45)';
+    // Rosy winter cheeks
+    ctx.fillStyle = 'rgba(235, 92, 110, 0.42)';
     ctx.beginPath();
-    ctx.arc(u.facing * 4, -12, 2.5, 0, Math.PI * 2);
+    ctx.ellipse(-4.5 + u.facing * 1.5, -13, 2.6, 1.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(4.5 + u.facing * 1.5, -13, 2.6, 1.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Eyes
+    // Expressive Chibi Eyes
     ctx.fillStyle = '#1e293b';
     if (isKnockedOut) {
-      // X X eyes
       ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(-4, -16); ctx.lineTo(-1, -13);
-      ctx.moveTo(-1, -16); ctx.lineTo(-4, -13);
-      ctx.moveTo(1, -16);  ctx.lineTo(4, -13);
-      ctx.moveTo(4, -16);  ctx.lineTo(1, -13);
+      ctx.moveTo(-5, -17); ctx.lineTo(-1.5, -13.5);
+      ctx.moveTo(-1.5, -17); ctx.lineTo(-5, -13.5);
+      ctx.moveTo(1.5, -17); ctx.lineTo(5, -13.5);
+      ctx.moveTo(5, -17); ctx.lineTo(1.5, -13.5);
       ctx.stroke();
     } else if (isStunned) {
-      // Spiral / swirly eyes
       ctx.beginPath();
-      ctx.arc(-3, -14, 2, 0, Math.PI * 2);
-      ctx.arc(3, -14, 2, 0, Math.PI * 2);
+      ctx.arc(-3.2, -15, 2.1, 0, Math.PI * 2);
+      ctx.arc(3.2, -15, 2.1, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Normal cute eyes looking in facing direction
-      const eyeDir = u.facing * 2;
+      const eyeDir = u.facing * 2.1;
       ctx.beginPath();
-      ctx.arc(-2 + eyeDir, -14, 1.8, 0, Math.PI * 2);
-      ctx.arc(3 + eyeDir, -14, 1.8, 0, Math.PI * 2);
+      ctx.arc(-3 + eyeDir, -15, 2.0, 0, Math.PI * 2);
+      ctx.arc(3 + eyeDir, -15, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tiny eye shine
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-3.6 + eyeDir, -15.7, 0.7, 0, Math.PI * 2);
+      ctx.arc(2.4 + eyeDir, -15.7, 0.7, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Beanie Hat (OR Funny Messy Hair if Hat flew off / Knocked Out!)
+    // Cozy Pom-Pom Beanie & Ski Goggles (OR messy hair tufts when hat popped off)
     const showBareHead = u.hasHat === false || isKnockedOut;
     if (showBareHead) {
-      // Hat popped off! Bare head with cute messy hair tufts
-      ctx.fillStyle = '#78350f';
+      ctx.fillStyle = '#6b3e1e';
       ctx.beginPath();
-      ctx.arc(-4, -20, 2.8, 0, Math.PI * 2);
-      ctx.arc(0, -22, 3.2, 0, Math.PI * 2);
-      ctx.arc(4, -20, 2.8, 0, Math.PI * 2);
+      ctx.arc(-4.5, -24, 3.0, 0, Math.PI * 2);
+      ctx.arc(0, -26, 3.6, 0, Math.PI * 2);
+      ctx.arc(4.5, -24, 3.0, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      const hatColor = isPlayer
-        ? (archetypeRole === 'guardian' ? '#991b1b' : archetypeRole === 'sniper' ? '#7f1d1d' : '#b91c1c')
-        : (archetypeRole === 'guardian' ? '#064e3b' : archetypeRole === 'sniper' ? '#047857' : '#065f46');
+      const hatColor = isPlayer ? '#D33636' : '#2E8B57';
+      const hatOutline = isPlayer ? '#8F1E1E' : '#1B5936';
 
-      // Sniper: taller hat arc
-      const hatTopY = archetypeRole === 'sniper' ? -24 : -18;
+      // Sniper: taller beanie crown
+      const hatTopY = archetypeRole === 'sniper' ? -25.5 : -20.5;
       ctx.fillStyle = hatColor;
+      ctx.strokeStyle = hatOutline;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(0, hatTopY, 9, Math.PI, 0);
+      ctx.arc(0, hatTopY, 10.6, Math.PI, 0);
+      ctx.closePath();
       ctx.fill();
+      ctx.stroke();
       if (archetypeRole === 'sniper') {
-        // Extend the tall hat cylinder
-        ctx.fillRect(-9, hatTopY, 18, 6);
+        ctx.fillRect(-10.2, hatTopY, 20.4, 5.5);
       }
 
-      // Beanie Brim
-      ctx.fillStyle = isPlayer ? '#fee2e2' : '#d1fae5';
+      // Soft Knitted Beanie Brim
+      ctx.fillStyle = '#F7FBFE';
+      ctx.strokeStyle = '#B9D3E6';
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.roundRect(-10, -19, 20, 4, 2);
+      ctx.roundRect(-11.2, -22, 22.4, 4.6, 2.3);
       ctx.fill();
+      ctx.stroke();
 
-      // Rusher: headband across brim
-      if (archetypeRole === 'rusher') {
-        ctx.fillStyle = isPlayer ? '#fca5a5' : '#34d399';
-        ctx.beginPath();
-        ctx.roundRect(-10, -20, 20, 3, 2);
-        ctx.fill();
-      }
-
-      // Pompom
-      ctx.fillStyle = isPlayer ? '#fef08a' : '#ffffff';
-      ctx.strokeStyle = '#b0c4de';
-      ctx.lineWidth = 1;
+      // Winter Ski Goggles resting on beanie brim
+      const gX = u.facing * 1.4;
+      ctx.fillStyle = '#2C3E50';
+      ctx.fillRect(-10.5, -23.5, 21, 2.2); // goggle strap
+      ctx.fillStyle = '#334155';
       ctx.beginPath();
-      ctx.arc(0, archetypeRole === 'sniper' ? -34 : -28, 4, 0, Math.PI * 2);
+      ctx.roundRect(-6.8 + gX, -25.2, 6.2, 4.8, 2);
+      ctx.roundRect(0.6 + gX, -25.2, 6.2, 4.8, 2);
+      ctx.fill();
+      // Reflective cyan-ice goggle lenses
+      ctx.fillStyle = '#7DD3FC';
+      ctx.beginPath();
+      ctx.roundRect(-5.8 + gX, -24.3, 4.2, 3.0, 1.3);
+      ctx.roundRect(1.6 + gX, -24.3, 4.2, 3.0, 1.3);
+      ctx.fill();
+      // Lens specular glint
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(-5.2 + gX, -23.8, 1.4, 1.2);
+      ctx.fillRect(2.2 + gX, -23.8, 1.4, 1.2);
+
+      // Fluffy Oversized Pom-Pom
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#B9D3E6';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, archetypeRole === 'sniper' ? -37 : -32, 4.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -742,109 +824,52 @@ export class AssetManager {
       this.drawStunStars(ctx, u.stunTimer);
     }
 
-    // 10. HP Dots
-    this.drawHP(ctx, u.hp, u.maxHp, jacketColor, darkTrim);
-
-    // 11. Tactical Role & Veteran Badges for Bots
-    if (u.isBot && !isKnockedOut) {
-      ctx.save();
-      ctx.font = 'bold 8.5px "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-
-      let yOffset = -42;
-      if (isHardBot) {
-        ctx.fillStyle = '#f59e0b';
-        ctx.shadowColor = 'rgba(245, 158, 11, 0.6)';
-        ctx.shadowBlur = 6;
-        ctx.fillText('★ VETERAN', 0, yOffset);
-        ctx.shadowBlur = 0;
-        yOffset -= 9;
-      }
-
-      if (u.role) {
-        const roleLabels: Record<AIRole, { text: string; color: string }> = {
-          distractor: { text: '⚡ PUSHER',    color: '#ea580c' },
-          flanker:    { text: '🗡️ FLANKER',   color: '#0284c7' },
-          artillery:  { text: '🎯 ARTILLERY', color: '#7c3aed' },
-          guardian:   { text: '🛡️ GUARDIAN',  color: '#1d4ed8' },
-          sniper:     { text: '🎯 SNIPER',    color: '#6d28d9' },
-          rusher:     { text: '⚡ RUSHER',    color: '#dc2626' },
-          vanguard:   { text: '⚔️ VANGUARD',  color: '#b45309' },
-          engineer:   { text: '🔨 ENGINEER',  color: '#0284c7' },
-          rifleman:   { text: '🎯 RIFLEMAN',  color: '#6366f1' },
-          raider:     { text: '⚔️ RAIDER',    color: '#e11d48' }
-        };
-        const info = roleLabels[u.role];
-        if (info) {
-          ctx.fillStyle = info.color;
-          ctx.fillText(info.text, 0, yOffset);
-        }
-      }
-      ctx.restore();
+    // 10. Auto-fading HP Bar on Hit
+    const hpFade = u.hpBarTimer ?? 0;
+    if (!isKnockedOut && (hpFade > 0 || (isSelected && u.hp < u.maxHp))) {
+      const alpha = hpFade > 0 ? Math.min(1, hpFade / 0.75) : 0.85;
+      this.drawHP(ctx, u.hp, u.maxHp, jacketColor, alpha);
     }
 
-    // 11b. Engineer Repairing Animation
+    // 11. Subtle 12px Role Icon (no giant text labels or chat bubbles)
+    if (u.isBot && !isKnockedOut && u.role) {
+      const roleIcons: Record<AIRole, string> = {
+        distractor: '⚡',
+        flanker:    '🗡️',
+        artillery:  '🎯',
+        guardian:   '🛡️',
+        sniper:     '🎯',
+        rusher:     '⚡',
+        vanguard:   '⚔️',
+        engineer:   '🔨',
+        rifleman:   '🎯',
+        raider:     '⚔️'
+      };
+      const icon = roleIcons[u.role];
+      if (icon) {
+        ctx.save();
+        ctx.globalAlpha = 0.88;
+        ctx.font = '12px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(icon, 0, -43);
+        ctx.restore();
+      }
+    }
+
+    // 11b. Engineer Repairing Animation (tool swing only, no giant banner)
     if (u.isRepairing && !isKnockedOut) {
       ctx.save();
       const swing = Math.sin(Date.now() * 0.015) * 0.45;
       ctx.translate(u.facing * 14, -6);
       ctx.rotate(swing);
-      // Draw shovel / hammer
-      ctx.fillStyle = '#78350f';
+      ctx.fillStyle = '#4A2E1B';
       ctx.fillRect(-2, -14, 4, 18);
       ctx.fillStyle = '#94a3b8';
       ctx.fillRect(-7, -18, 14, 6);
-      // Sparkle
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 9px sans-serif';
-      ctx.fillText('✨', 4, -12);
-      ctx.restore();
-
-      // "REPAIRING" mini banner
-      ctx.save();
-      ctx.font = 'bold 8px monospace';
-      ctx.fillStyle = '#38bdf8';
-      ctx.textAlign = 'center';
-      ctx.fillText('🛠️ REPAIRING', 0, -52);
       ctx.restore();
     }
 
-    // 12. Comic Speech Bubble
-    if (u.speechText) {
-      this.drawSpeechBubble(ctx, u.speechText, 0, -38);
-    }
-
-    ctx.restore();
-  }
-
-  private drawSpeechBubble(ctx: CanvasRenderingContext2D, text: string, bx: number, by: number): void {
-    ctx.save();
-    ctx.font = 'bold 11px "Segoe UI", sans-serif';
-    const textW = ctx.measureText(text).width;
-    const bubbleW = textW + 14;
-    const bubbleH = 18;
-    const bubbleX = bx - bubbleW / 2;
-    const bubbleY = by - bubbleH;
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-    ctx.strokeStyle = '#258cfb';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(bubbleX, bubbleY, bubbleW, bubbleH, 7);
-    ctx.fill();
-    ctx.stroke();
-
-    // Tail
-    ctx.beginPath();
-    ctx.moveTo(bx - 3, bubbleY + bubbleH);
-    ctx.lineTo(bx, bubbleY + bubbleH + 4);
-    ctx.lineTo(bx + 3, bubbleY + bubbleH);
-    ctx.fill();
-
-    ctx.fillStyle = '#1e3a8a';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, bx, bubbleY + bubbleH / 2 + 0.5);
     ctx.restore();
   }
 
@@ -859,7 +884,7 @@ export class AssetManager {
     for (let i = 0; i < starCount; i++) {
       const angle = speed + (i * (Math.PI * 2 / starCount));
       const sx = Math.cos(angle) * radius;
-      const sy = -32 + Math.sin(angle) * 4;
+      const sy = -36 + Math.sin(angle) * 4;
 
       ctx.beginPath();
       ctx.arc(sx, sy, 3, 0, Math.PI * 2);
@@ -872,25 +897,31 @@ export class AssetManager {
     ctx: CanvasRenderingContext2D,
     hp: number,
     maxHp: number,
-    fullColor: string,
-    darkTrim: string
+    fillColor: string,
+    alpha: number = 1
   ): void {
-    const dotR = 3.5;
-    const spacing = 9;
-    const totalW = maxHp * spacing - (spacing - dotR * 2);
-    const startX = -totalW / 2;
-    const y = -34;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const barW = 26;
+    const barH = 4.5;
+    const x = -barW / 2;
+    const y = -39;
+    const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
 
-    for (let i = 0; i < maxHp; i++) {
-      const isFull = i < hp;
-      ctx.fillStyle = isFull ? fullColor : 'rgba(180, 200, 220, 0.4)';
-      ctx.strokeStyle = isFull ? darkTrim : 'rgba(100, 120, 140, 0.5)';
-      ctx.lineWidth = 1.2;
+    // Soft frosted pill track
+    ctx.fillStyle = 'rgba(20, 40, 62, 0.55)';
+    ctx.beginPath();
+    ctx.roundRect(x - 1, y - 1, barW + 2, barH + 2, 3);
+    ctx.fill();
+
+    // Fill bar
+    ctx.fillStyle = fillColor;
+    if (ratio > 0) {
       ctx.beginPath();
-      ctx.arc(startX + i * spacing, y, dotR, 0, Math.PI * 2);
+      ctx.roundRect(x, y, barW * ratio, barH, 2.2);
       ctx.fill();
-      ctx.stroke();
     }
+    ctx.restore();
   }
 
   /**
@@ -1052,53 +1083,127 @@ export class AssetManager {
   }
 
   /**
-   * Destructible Snowbank
+   * Destructible Cozy Rounded Snow Igloo (3 hits to break)
    */
   public drawSnowbank(ctx: CanvasRenderingContext2D, sb: { x: number; y: number; width: number; height: number; hp: number; maxHp: number; destroyed: boolean }): void {
     if (sb.destroyed) return;
     const hpRatio = sb.hp / sb.maxHp;
     const x = sb.x, y = sb.y, w = sb.width, h = sb.height;
-    const cx = x + w / 2, cy = y + h / 2;
+    const cx = x + w / 2;
     const rx = w / 2, ry = h / 2;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(50, 110, 180, 0.16)';
+
+    // 1. Soft Sky-Blue Ground Shadow
+    ctx.fillStyle = 'rgba(130, 172, 208, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(cx + 4, cy + ry * 0.5 + 4, rx * 1.05, ry * 0.65, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 3, y + h - 2, rx * 1.04, ry * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // 2. Rounded Igloo Dome Body
+    const baseY = y + h - 5;
+    const domeR = Math.min(rx * 0.94, h * 0.88);
     ctx.beginPath();
-    ctx.moveTo(x, cy + ry * 0.6);
-    ctx.bezierCurveTo(x, y + h * 0.1, cx - rx * 0.4, y, cx, y);
-    ctx.bezierCurveTo(cx + rx * 0.4, y, x + w, y + h * 0.1, x + w, cy + ry * 0.6);
+    ctx.arc(cx, baseY, domeR, Math.PI, 0, false);
+    ctx.quadraticCurveTo(cx + domeR, baseY + 8, cx, baseY + 8);
+    ctx.quadraticCurveTo(cx - domeR, baseY + 8, cx - domeR, baseY);
     ctx.closePath();
 
-    const grad = ctx.createRadialGradient(cx - rx * 0.2, cy - ry * 0.3, rx * 0.1, cx, cy, rx * 1.2);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.6, '#e2f0fc');
-    grad.addColorStop(1, '#c1def8');
+    const grad = ctx.createRadialGradient(cx - domeR * 0.28, baseY - domeR * 0.55, domeR * 0.12, cx, baseY - domeR * 0.1, domeR * 1.15);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.58, '#F4F9FD');
+    grad.addColorStop(0.84, '#DCEBF7');
+    grad.addColorStop(1, '#B9D3E6');
     ctx.fillStyle = grad;
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(110, 175, 235, 0.8)';
+    // Soft cozy outline
+    ctx.strokeStyle = '#97BBD6';
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Cracks
+    // 3. Curved Snow-Block Seams (clipped inside dome)
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(151, 187, 214, 0.45)';
+    ctx.lineWidth = 1.2;
+    // Horizontal block courses
+    for (const rowOff of [0.32, 0.62]) {
+      const rowY = baseY - domeR * rowOff;
+      ctx.beginPath();
+      ctx.ellipse(cx, rowY + 6, domeR * 0.98, domeR * 0.22, 0, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+    }
+    // Vertical block dividers
+    ctx.beginPath();
+    ctx.moveTo(cx - domeR * 0.35, baseY - domeR * 0.9);
+    ctx.lineTo(cx - domeR * 0.42, baseY - domeR * 0.3);
+    ctx.moveTo(cx + domeR * 0.35, baseY - domeR * 0.9);
+    ctx.lineTo(cx + domeR * 0.42, baseY - domeR * 0.3);
+    ctx.moveTo(cx, baseY - domeR * 0.6);
+    ctx.lineTo(cx, baseY - domeR * 0.98);
+    ctx.stroke();
+
+    // Bottom pillowy sky-blue underside shading
+    ctx.fillStyle = 'rgba(185, 211, 230, 0.45)';
+    ctx.fillRect(cx - domeR, baseY - 2, domeR * 2, 12);
+    ctx.restore();
+
+    // 4. Cozy Arched Igloo Entrance Tunnel
+    const doorW = Math.min(20, domeR * 0.48);
+    // Tunnel snow rim
+    ctx.fillStyle = '#F4F9FD';
+    ctx.strokeStyle = '#97BBD6';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx, baseY + 2, doorW * 0.68, Math.PI, 0, false);
+    ctx.lineTo(cx + doorW * 0.68, baseY + 6);
+    ctx.lineTo(cx - doorW * 0.68, baseY + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Warm dark-blue sheltered interior opening
+    ctx.fillStyle = '#3B5E7E';
+    ctx.beginPath();
+    ctx.arc(cx, baseY + 3, doorW * 0.46, Math.PI, 0, false);
+    ctx.lineTo(cx + doorW * 0.46, baseY + 6);
+    ctx.lineTo(cx - doorW * 0.46, baseY + 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // 5. Progressive Damage Cracks
     if (hpRatio < 1) {
-      ctx.strokeStyle = '#7aa8d2';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#6D96B8';
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.moveTo(cx - 8, cy - 2); ctx.lineTo(cx + 2, cy + 6); ctx.lineTo(cx - 3, cy + 12);
+      ctx.moveTo(cx - domeR * 0.45, baseY - domeR * 0.65);
+      ctx.lineTo(cx - domeR * 0.22, baseY - domeR * 0.42);
+      ctx.lineTo(cx - domeR * 0.34, baseY - domeR * 0.18);
       ctx.stroke();
     }
-    if (hpRatio <= 0.35) {
-      ctx.strokeStyle = '#5a90c2';
-      ctx.lineWidth = 1.8;
+    if (hpRatio <= 0.4) {
+      ctx.strokeStyle = '#4B7294';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(cx + 12, cy - 6); ctx.lineTo(cx + 6, cy + 3); ctx.lineTo(cx + 14, cy + 10);
+      ctx.moveTo(cx + domeR * 0.42, baseY - domeR * 0.7);
+      ctx.lineTo(cx + domeR * 0.18, baseY - domeR * 0.45);
+      ctx.lineTo(cx + domeR * 0.38, baseY - domeR * 0.15);
       ctx.stroke();
+      // Chipped snow chunks
+      ctx.fillStyle = '#E3EEF8';
+      ctx.beginPath();
+      ctx.arc(cx + domeR * 0.6, baseY + 4, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx - domeR * 0.65, baseY + 5, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
+
+    // Subtle snow glint on dome top
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(cx - domeR * 0.26, baseY - domeR * 0.66, domeR * 0.2, domeR * 0.09, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
   }
 
@@ -1132,82 +1237,122 @@ export class AssetManager {
   }
 
   /**
-   * Boulder (Blizzard Ridge)
+   * Cozy Rounded Snowy Boulder (Indestructible)
    */
   public drawBoulder(ctx: CanvasRenderingContext2D, rock: { x: number; y: number; width: number; height: number }): void {
     const { x, y, width: w, height: h } = rock;
+    const cx = x + w / 2;
+    const cy = y + h / 2;
     ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+
+    // Soft sky-blue snow shadow
+    ctx.fillStyle = 'rgba(130, 172, 208, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(x + w / 2 + 3, y + h / 2 + 4, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 3, y + h - 2, w * 0.54, h * 0.28, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#475569';
-    ctx.strokeStyle = '#1e293b';
+    // Rounded cartoon boulder body
+    const grad = ctx.createRadialGradient(cx - w * 0.18, cy - h * 0.2, 4, cx, cy, Math.max(w, h) * 0.72);
+    grad.addColorStop(0, '#78889A');
+    grad.addColorStop(0.65, '#586778');
+    grad.addColorStop(1, '#3D4B5C');
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = '#2B3644';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 8);
+    ctx.roundRect(x, y, w, h, Math.min(w, h) * 0.36);
     ctx.fill();
     ctx.stroke();
 
-    // Snow on top
-    ctx.fillStyle = '#f1f5f9';
+    // Pillowy snow cap resting on top of boulder
+    ctx.fillStyle = '#B9D3E6';
     ctx.beginPath();
-    ctx.ellipse(x + w / 2, y + 6, w * 0.45, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, y + 9, w * 0.44, 7.5, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(cx, y + 6.5, w * 0.42, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
   }
 
   /**
-   * Pine Tree
+   * Cozy Round Cartoon Pine Tree with Layered Snow Caps (Indestructible)
    */
   public drawPineTree(ctx: CanvasRenderingContext2D, tree: { x: number; y: number; radius: number }): void {
     const px = tree.x, py = tree.y, r = tree.radius;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+
+    // 1. Soft Winter Ground Shadow
+    ctx.fillStyle = 'rgba(110, 152, 188, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(px + 4, py + r * 0.4 + 4, r * 0.7, r * 0.26, 0, 0, Math.PI * 2);
+    ctx.ellipse(px + 4, py + r * 0.56, r * 0.82, r * 0.32, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const trunkW = r * 0.22, trunkH = r * 0.6;
-    ctx.fillStyle = '#4c2d15';
-    ctx.strokeStyle = '#2b1706';
-    ctx.lineWidth = 1;
+    // 2. Warm Cozy Trunk
+    const trunkW = r * 0.28, trunkH = r * 0.56;
+    ctx.fillStyle = '#5A3720';
+    ctx.strokeStyle = '#2C180C';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.rect(px - trunkW / 2, py + r * 0.1, trunkW, trunkH);
+    ctx.roundRect(px - trunkW / 2, py + r * 0.14, trunkW, trunkH, 3);
     ctx.fill();
     ctx.stroke();
 
+    // 3. Round Pillowy Layered Pine Boughs + Thick Snow Caps
     const layers = [
-      { scale: 1.0,  yOff: r * 0.15 },
-      { scale: 0.75, yOff: -r * 0.22 },
-      { scale: 0.5,  yOff: -r * 0.58 },
+      { rx: r * 0.96, ry: r * 0.48, yOff: r * 0.14, fill: '#22593B', stroke: '#153A26' },
+      { rx: r * 0.74, ry: r * 0.42, yOff: -r * 0.22, fill: '#2A6B47', stroke: '#17402A' },
+      { rx: r * 0.50, ry: r * 0.36, yOff: -r * 0.56, fill: '#337D54', stroke: '#1B4A30' }
     ];
 
     for (const layer of layers) {
-      const lr = r * layer.scale;
       const ly = py + layer.yOff;
-      ctx.fillStyle = '#166534';
-      ctx.strokeStyle = '#052e16';
-      ctx.lineWidth = 1.5;
+
+      // Fluffy rounded foliage cluster (3 overlapping soft lobes)
+      ctx.fillStyle = layer.fill;
+      ctx.strokeStyle = layer.stroke;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(px, ly - lr);
-      ctx.lineTo(px + lr * 0.9, ly + lr * 0.55);
-      ctx.lineTo(px - lr * 0.9, ly + lr * 0.55);
-      ctx.closePath();
+      ctx.arc(px - layer.rx * 0.42, ly + layer.ry * 0.14, layer.ry * 0.74, 0, Math.PI * 2);
+      ctx.arc(px + layer.rx * 0.42, ly + layer.ry * 0.14, layer.ry * 0.74, 0, Math.PI * 2);
+      ctx.arc(px, ly - layer.ry * 0.18, layer.ry * 0.88, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clean rounded outer contour
+      ctx.beginPath();
+      ctx.ellipse(px, ly + 1, layer.rx * 0.92, layer.ry * 0.86, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      const snowR = lr * 0.42;
-      ctx.fillStyle = '#f1f8fe';
+      // Thick Pillowy Snow Cap with Sky-Blue Underside Shading
+      ctx.fillStyle = '#B9D3E6';
       ctx.beginPath();
-      ctx.moveTo(px, ly - lr);
-      ctx.lineTo(px + snowR * 0.8, ly - lr + snowR * 0.9);
-      ctx.lineTo(px - snowR * 0.8, ly - lr + snowR * 0.9);
-      ctx.closePath();
+      ctx.ellipse(px, ly - layer.ry * 0.12, layer.rx * 0.74, layer.ry * 0.46, 0, Math.PI * 1.02, Math.PI * 1.98);
+      ctx.quadraticCurveTo(px + layer.rx * 0.35, ly + layer.ry * 0.12, px, ly - layer.ry * 0.02);
+      ctx.quadraticCurveTo(px - layer.rx * 0.35, ly + layer.ry * 0.12, px - layer.rx * 0.74, ly - layer.ry * 0.12);
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.ellipse(px, ly - layer.ry * 0.24, layer.rx * 0.68, layer.ry * 0.40, 0, Math.PI * 1.02, Math.PI * 1.98);
+      ctx.quadraticCurveTo(px + layer.rx * 0.3, ly - layer.ry * 0.02, px, ly - layer.ry * 0.12);
+      ctx.quadraticCurveTo(px - layer.rx * 0.3, ly - layer.ry * 0.02, px - layer.rx * 0.68, ly - layer.ry * 0.24);
       ctx.fill();
     }
+
+    // Little fluffy snow puff on the very crown
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#B9D3E6';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(px, py - r * 0.88, r * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.restore();
   }
 
@@ -1633,8 +1778,8 @@ export class AssetManager {
   }
 
   /**
-   * Draws Segmented Snow Barrier along the trench parapet
-   * 3 Stages: Full -> Cracked -> Crumbling -> Low Snow Pile
+   * Draws Pillowy Rounded Snowblock Parapet Barriers along the trench front edge
+   * 3 Stages: Full -> Cracked -> Crumbling -> Low Snow Mound
    */
   public drawSnowBarrier(
     ctx: CanvasRenderingContext2D,
@@ -1652,96 +1797,118 @@ export class AssetManager {
   ): void {
     const { x, y, width: w, height: h, hp, maxHp, stage } = barrier;
     const isPlayerTeam = barrier.team === 'player';
-    const accentColor = isPlayerTeam ? '#ef4444' : '#10b981';
 
     ctx.save();
 
-    // 1. Destroyed Stage: Low snow rubble pile
+    // 1. Destroyed Stage: Soft flat snow rubble mound
     if (stage === 'destroyed') {
-      ctx.globalAlpha = 0.55;
-      // Shadow
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = '#B9D3E6';
       ctx.beginPath();
-      ctx.ellipse(x + w / 2, y + h / 2 + 4, w * 0.9, h * 0.35, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + w / 2, y + h / 2 + 2, w * 0.65, h * 0.34, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Flat snow rubble
-      ctx.fillStyle = '#cbd5e1';
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = '#F4F9FD';
+      ctx.strokeStyle = '#97BBD6';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.ellipse(x + w / 2, y + h / 2, w * 0.75, h * 0.22, 0, 0, Math.PI * 2);
+      ctx.ellipse(x + w / 2, y + h / 2 - 1, w * 0.55, h * 0.28, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // "REBUILD" marker badge
-      ctx.font = 'bold 8px monospace';
-      ctx.fillStyle = accentColor;
+      // Subtle repair icon
+      ctx.globalAlpha = 0.85;
+      ctx.font = '11px "Segoe UI Emoji", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('🔨 REBUILD', x + w / 2, y + h / 2 - 8);
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🔨', x + w / 2, y + h / 2);
 
       ctx.restore();
       return;
     }
 
-    // 2. Intact / Damaged Stages (Full, Cracked, Crumbling)
-    // Ground Shadow
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-    ctx.fillRect(x + 3, y + 4, w, h);
-
-    // Wall main snow mass
-    const grad = ctx.createLinearGradient(x, y, x + w, y);
-    grad.addColorStop(0, '#f8fafc');
-    grad.addColorStop(0.5, '#e2e8f0');
-    grad.addColorStop(1, '#cbd5e1');
-
-    ctx.fillStyle = grad;
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2;
+    // 2. Intact / Damaged Pillowy Snowblock Segments
+    // Soft exterior snow shadow facing No Man's Land
+    const shadowOffX = isPlayerTeam ? 4 : -4;
+    ctx.fillStyle = 'rgba(130, 172, 208, 0.32)';
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 4);
+    ctx.roundRect(x + shadowOffX, y + 4, w, h, 10);
     ctx.fill();
-    ctx.stroke();
 
-    // Wooden reinforcement logs / sandbags
-    ctx.fillStyle = '#78350f';
-    ctx.fillRect(x - 2, y + 6, 4, h - 12);
-    ctx.fillRect(x + w - 2, y + 6, 4, h - 12);
+    // Divide parapet vertically into 2-4 cozy rounded pillowy snowblocks
+    const blockCount = Math.max(2, Math.round(h / 28));
+    const blockH = h / blockCount;
 
-    // Stage-specific details
-    if (stage === 'cracked' || stage === 'crumbling') {
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1.8;
-      // Mid crack
+    for (let i = 0; i < blockCount; i++) {
+      const by = y + i * blockH;
+      const padY = 1.2;
+      const bh = blockH - padY * 2;
+
+      // Soft sky-blue underside shading (#B9D3E6)
+      ctx.fillStyle = '#B9D3E6';
       ctx.beginPath();
-      ctx.moveTo(x + 4, y + h * 0.3);
-      ctx.lineTo(x + w * 0.6, y + h * 0.45);
-      ctx.lineTo(x + 6, y + h * 0.6);
+      ctx.roundRect(x - 1, by + padY + 2, w + 2, bh, 9);
+      ctx.fill();
+
+      // Pillowy snow top body
+      const grad = ctx.createLinearGradient(x, by, x + w, by + bh);
+      grad.addColorStop(0, '#FFFFFF');
+      grad.addColorStop(0.55, '#F4F9FD');
+      grad.addColorStop(1, '#D6E7F5');
+
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = '#97BBD6';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(x - 1, by + padY, w + 2, bh - 1.5, 9);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glossy pillow highlight on top edge
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.roundRect(x + 3, by + padY + 2.5, w - 6, Math.max(3, bh * 0.25), 4);
+      ctx.fill();
+    }
+
+    // Stage-specific cozy snow cracks
+    if (stage === 'cracked' || stage === 'crumbling') {
+      ctx.strokeStyle = '#6D96B8';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x + 3, y + h * 0.3);
+      ctx.lineTo(x + w * 0.65, y + h * 0.44);
+      ctx.lineTo(x + 5, y + h * 0.58);
       ctx.stroke();
     }
 
     if (stage === 'crumbling') {
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 2.2;
-      // Second deep fissure
+      ctx.strokeStyle = '#4B7294';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(x + w - 4, y + h * 0.2);
-      ctx.lineTo(x + w * 0.35, y + h * 0.35);
-      ctx.lineTo(x + w - 6, y + h * 0.7);
+      ctx.moveTo(x + w - 3, y + h * 0.2);
+      ctx.lineTo(x + w * 0.35, y + h * 0.36);
+      ctx.lineTo(x + w - 4, y + h * 0.72);
       ctx.stroke();
     }
 
-    // Mini Health dots / bar
-    const barW = w - 4;
-    const barH = 3.5;
-    const barX = x + 2;
-    const barY = y - 7;
-    const hpRatio = hp / maxHp;
+    // Show slim rounded HP bar ONLY when barrier is damaged
+    if (hp < maxHp) {
+      const barW = w;
+      const barH = 3.5;
+      const barX = x;
+      const barY = y - 7;
+      const hpRatio = Math.max(0, hp / maxHp);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.6)';
-    ctx.fillRect(barX, barY, barW, barH);
-    ctx.fillStyle = hpRatio > 0.6 ? '#22c55e' : hpRatio > 0.3 ? '#eab308' : '#ef4444';
-    ctx.fillRect(barX, barY, barW * hpRatio, barH);
+      ctx.fillStyle = 'rgba(25, 50, 75, 0.55)';
+      ctx.beginPath();
+      ctx.roundRect(barX - 1, barY - 1, barW + 2, barH + 2, 2);
+      ctx.fill();
+      ctx.fillStyle = hpRatio > 0.55 ? '#2E8B57' : hpRatio > 0.28 ? '#eab308' : '#D33636';
+      ctx.beginPath();
+      ctx.roundRect(barX, barY, barW * hpRatio, barH, 1.5);
+      ctx.fill();
+    }
 
     ctx.restore();
   }
@@ -1800,7 +1967,7 @@ export class AssetManager {
   }
 
   /**
-   * Draws Stationary Snow Machine Gun Nest
+   * Draws Stationary Snow Machine Gun Nest inside a rounded parapet cutout facing outward
    */
   public drawMachineGunNest(
     ctx: CanvasRenderingContext2D,
@@ -1823,159 +1990,151 @@ export class AssetManager {
     ctx.translate(nest.x, nest.y);
 
     const isPlayer = nest.team === 'player';
-    const primaryColor = isPlayer ? '#ef4444' : '#10b981';
+    const primaryColor = isPlayer ? '#D33636' : '#2E8B57';
+    const outDir = isPlayer ? 1 : -1;
 
-    // 1. Ground Shadow
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    // 1. Soft Ground Shadow
+    ctx.fillStyle = 'rgba(100, 140, 175, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(0, 16, 26, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(outDir * 2, 12, 22, 11, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (nest.destroyed) {
-      // Wrecked Machine Gun Nest
       ctx.globalAlpha = 0.65;
-      ctx.fillStyle = '#334155';
+      ctx.fillStyle = '#475569';
       ctx.beginPath();
-      ctx.arc(0, 0, 18, 0, Math.PI * 2);
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.fillStyle = '#ef4444';
-      ctx.font = 'bold 9px monospace';
+      ctx.font = '13px "Segoe UI Emoji", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('💥 WRECKED', 0, -22);
+      ctx.fillText('💥', 0, -14);
       ctx.restore();
       return;
     }
 
-    // 2. Sandbag / Snow Crescent Fortification
-    ctx.fillStyle = '#e2e8f0';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2;
+    // 2. Pillowy Snow Sandbag Parapet Cutout Embrasure (curved shield facing No Man's Land)
+    const startA = isPlayer ? -Math.PI * 0.42 : Math.PI * 0.58;
+    const endA   = isPlayer ? Math.PI * 0.42  : Math.PI * 1.42;
+
+    // Sky-blue underside shadow
+    ctx.strokeStyle = '#B9D3E6';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 4, 20, 0, Math.PI);
+    ctx.arc(0, 3, 18, startA, endA);
+    ctx.stroke();
+
+    // Bright pillowy snow crescent
+    ctx.strokeStyle = '#F4F9FD';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, startA, endA);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#97BBD6';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, startA, endA);
+    ctx.stroke();
+
+    // 3. Wooden Timber Mount Base
+    ctx.fillStyle = '#4A2E1B';
+    ctx.strokeStyle = '#2C180C';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 1, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // 3. Tripod & Swivel Mount
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(0, 2); ctx.lineTo(-12, 14);
-    ctx.moveTo(0, 2); ctx.lineTo(12, 14);
-    ctx.stroke();
-
-    // 4. Machine Gun Barrel & Cooling Shroud
+    // 4. Snow Machine Gun Barrel facing outward into No Man's Land
     ctx.save();
     ctx.rotate(nest.barrelAngle);
 
-    // Gun body
-    ctx.fillStyle = '#1e293b';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1.8;
+    // Breech & receiver
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.roundRect(-8, -5, 24, 10, 2);
+    ctx.roundRect(-8, -5.5, 22, 11, 3);
     ctx.fill();
     ctx.stroke();
 
-    // Perforated barrel jacket
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(8, -3.5, 16, 7);
+    // Team color trim band
+    ctx.fillStyle = primaryColor;
+    ctx.fillRect(-3, -5, 4.5, 10);
 
-    // Snowball feed hopper
-    ctx.fillStyle = '#ffffff';
+    // Barrel cooling shroud
+    ctx.fillStyle = '#475569';
     ctx.beginPath();
-    ctx.arc(-2, -7, 4, 0, Math.PI * 2);
+    ctx.roundRect(10, -3.5, 15, 7, 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Muzzle Flash
+    // Cozy snowball hopper on top
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#97BBD6';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(-1, -7, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Muzzle Puff / Flash
     if (nest.muzzleFlashTimer > 0) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.arc(27, 0, 7.5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#fde047';
       ctx.beginPath();
-      ctx.arc(26, 0, 8, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(26, 0, 4, 0, Math.PI * 2);
+      ctx.arc(26, 0, 3.8, 0, Math.PI * 2);
       ctx.fill();
     }
-
     ctx.restore();
 
-    // 5. Overheat Steam Venting
+    // 5. Overheat Steam Puffs
     if (nest.isOverheated) {
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.beginPath();
       ctx.arc(-4, -14, 5, 0, Math.PI * 2);
-      ctx.arc(4, -18, 7, 0, Math.PI * 2);
+      ctx.arc(4, -19, 6.5, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.font = 'bold 8px monospace';
-      ctx.fillStyle = '#f97316';
-      ctx.textAlign = 'center';
-      ctx.fillText(`♨️ ${nest.overheatTimer.toFixed(1)}s`, 0, -28);
       ctx.restore();
     }
 
-    // 6. Health & Status
-    const barW = 34;
-    const barH = 4;
-    const barX = -barW / 2;
-    const barY = -34;
-    const hpRatio = nest.hp / nest.maxHp;
+    // 6. Auto-show Health Bar only when damaged
+    if (nest.hp < nest.maxHp) {
+      const barW = 28;
+      const barH = 4;
+      const hpRatio = Math.max(0, nest.hp / nest.maxHp);
+      ctx.fillStyle = 'rgba(20, 40, 62, 0.6)';
+      ctx.beginPath();
+      ctx.roundRect(-barW / 2 - 1, -29, barW + 2, barH + 2, 2);
+      ctx.fill();
+      ctx.fillStyle = hpRatio > 0.5 ? '#2E8B57' : hpRatio > 0.25 ? '#eab308' : '#D33636';
+      ctx.beginPath();
+      ctx.roundRect(-barW / 2, -28, barW * hpRatio, barH, 1.5);
+      ctx.fill();
+    }
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
-    ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
-    ctx.fillStyle = hpRatio > 0.5 ? '#22c55e' : hpRatio > 0.25 ? '#eab308' : '#ef4444';
-    ctx.fillRect(barX, barY, barW * hpRatio, barH);
-
-    // Operator Badge & Gunner Trench Slot Indicator
+    // 7. Gunner Trench Slot Indicator (clean, subtle — no giant stacked labels)
     const slotRelX = isPlayer ? -28 : 28;
-    if (isPlayerControlling) {
-      ctx.font = 'bold 8.5px "Segoe UI", sans-serif';
-      ctx.fillStyle = '#38bdf8';
-      ctx.textAlign = 'center';
-      ctx.fillText('🎯 PLAYER GUNNER', 0, -42);
-
-      // Manned slot ring
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.8;
+    if (isPlayerControlling || nest.mannedBy) {
+      ctx.strokeStyle = isPlayerControlling ? '#38bdf8' : primaryColor;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(slotRelX, 0, 13, 7, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (nest.mannedBy) {
-      ctx.font = 'bold 7.5px "Segoe UI", sans-serif';
-      ctx.fillStyle = primaryColor;
-      ctx.textAlign = 'center';
-      ctx.fillText('🔫 MANNED', 0, -42);
-
-      // Manned slot ring
-      ctx.strokeStyle = primaryColor;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.ellipse(slotRelX, 0, 13, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(slotRelX, 2, 12, 6.5, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else {
-      // Unmanned / Idle: highlight empty gunner trigger zone in trench
-      ctx.font = 'bold 7.5px "Segoe UI", sans-serif';
-      ctx.fillStyle = '#94a3b8';
-      ctx.textAlign = 'center';
-      ctx.fillText('⚪ UNMANNED', 0, -42);
-
       ctx.save();
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.ellipse(slotRelX, 0, 13, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(slotRelX, 2, 12, 6.5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
-
-      ctx.font = 'bold 7px monospace';
-      ctx.fillStyle = '#fde047';
-      ctx.textAlign = 'center';
-      ctx.fillText('⚡ STEP TO MAN', slotRelX, 13);
       ctx.restore();
     }
 
@@ -1983,125 +2142,144 @@ export class AssetManager {
   }
 
   /**
-   * Draws Trench Dugout depressions & No Man's Land shell craters
+   * Draws Sunken Rich Dark-Wood Trenches (#4A2E1B planks, #2C180C grooves)
+   * with Inner Drop-Shadows for true 3D sunken depth
    */
   public drawTrenchField(ctx: CanvasRenderingContext2D, _width: number, height: number): void {
     ctx.save();
 
-    // 1. Allied Trench Dugout (Left: x ~ 95-195)
-    // Layer 1: Sunken Depth Gradient
-    const allyTrenchGrad = ctx.createLinearGradient(95, 0, 195, 0);
-    allyTrenchGrad.addColorStop(0, 'rgba(71, 85, 105, 0.45)');   // Deep rear wall
-    allyTrenchGrad.addColorStop(0.65, 'rgba(100, 116, 139, 0.32)'); // Trench bed
-    allyTrenchGrad.addColorStop(1, 'rgba(148, 163, 184, 0.22)');   // Firing banquette
-    ctx.fillStyle = allyTrenchGrad;
-    ctx.fillRect(95, 60, 100, height - 120);
+    const trenchTop = 62;
+    const trenchH = height - 124;
 
-    // Layer 2: Rear Wooden Revetment Wall along x = 95
-    ctx.fillStyle = '#5c2b0c';
-    ctx.fillRect(94, 60, 4, height - 120);
-    ctx.fillStyle = '#78350f';
-    for (let y = 65; y < height - 65; y += 22) {
-      ctx.fillRect(92, y, 6, 4); // revetment anchor posts
-    }
+    const drawWoodenTrench = (x: number, w: number, isLeft: boolean): void => {
+      ctx.save();
 
-    // Layer 3: Wooden Duckboards along central walkway (x ~ 125-155)
-    ctx.fillStyle = 'rgba(120, 53, 15, 0.4)';
-    ctx.fillRect(125, 65, 30, height - 130);
-    ctx.strokeStyle = 'rgba(69, 26, 3, 0.6)';
-    ctx.lineWidth = 1.5;
-    for (let y = 70; y < height - 70; y += 14) {
+      // 1. Soft Outer Snow Berm Rim (blends trench into snowfield)
+      ctx.fillStyle = '#DCEBF7';
       ctx.beginPath();
-      ctx.moveTo(125, y);
-      ctx.lineTo(155, y);
-      ctx.stroke();
-    }
-
-    // Layer 4: Raised Firing Banquette Step along x ~ 170-195
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.18)';
-    ctx.fillRect(170, 60, 25, height - 120);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(170, 60); ctx.lineTo(170, height - 60);
-    ctx.stroke();
-
-    // Layer 5: Parapet Lip Ridge along x = 195 facing No Man's Land
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(195, 60); ctx.lineTo(195, height - 60);
-    ctx.stroke();
-
-    // 2. Enemy Trench Dugout (Right: x ~ 605-705)
-    // Layer 1: Sunken Depth Gradient
-    const enemyTrenchGrad = ctx.createLinearGradient(705, 0, 605, 0);
-    enemyTrenchGrad.addColorStop(0, 'rgba(71, 85, 105, 0.45)');   // Deep rear wall
-    enemyTrenchGrad.addColorStop(0.65, 'rgba(100, 116, 139, 0.32)'); // Trench bed
-    enemyTrenchGrad.addColorStop(1, 'rgba(148, 163, 184, 0.22)');   // Firing banquette
-    ctx.fillStyle = enemyTrenchGrad;
-    ctx.fillRect(605, 60, 100, height - 120);
-
-    // Layer 2: Rear Wooden Revetment Wall along x = 705
-    ctx.fillStyle = '#5c2b0c';
-    ctx.fillRect(702, 60, 4, height - 120);
-    ctx.fillStyle = '#78350f';
-    for (let y = 65; y < height - 65; y += 22) {
-      ctx.fillRect(702, y, 6, 4);
-    }
-
-    // Layer 3: Wooden Duckboards along walkway (x ~ 645-675)
-    ctx.fillStyle = 'rgba(120, 53, 15, 0.4)';
-    ctx.fillRect(645, 65, 30, height - 130);
-    ctx.strokeStyle = 'rgba(69, 26, 3, 0.6)';
-    ctx.lineWidth = 1.5;
-    for (let y = 70; y < height - 70; y += 14) {
-      ctx.beginPath();
-      ctx.moveTo(645, y);
-      ctx.lineTo(675, y);
-      ctx.stroke();
-    }
-
-    // Layer 4: Raised Firing Banquette Step along x ~ 605-630
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.18)';
-    ctx.fillRect(605, 60, 25, height - 120);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.4)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(630, 60); ctx.lineTo(630, height - 60);
-    ctx.stroke();
-
-    // Layer 5: Parapet Lip Ridge along x = 605
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(605, 60); ctx.lineTo(605, height - 60);
-    ctx.stroke();
-
-    // 3. No Man's Land Shell Craters (Center: x ~ 260-540)
-    const craters = [
-      { x: 330, y: 170, rx: 28, ry: 16 },
-      { x: 470, y: 210, rx: 32, ry: 18 },
-      { x: 360, y: 390, rx: 30, ry: 17 },
-      { x: 440, y: 470, rx: 26, ry: 15 }
-    ];
-
-    for (const c of craters) {
-      // Crater rim shadow
-      ctx.fillStyle = 'rgba(71, 85, 105, 0.35)';
-      ctx.beginPath();
-      ctx.ellipse(c.x, c.y, c.rx + 2, c.ry + 2, 0, 0, Math.PI * 2);
+      ctx.roundRect(x - 7, trenchTop - 7, w + 14, trenchH + 14, 14);
       ctx.fill();
-
-      // Crater sunken frozen puddle
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
-      ctx.strokeStyle = 'rgba(51, 65, 85, 0.4)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.ellipse(c.x, c.y, c.rx, c.ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.strokeStyle = '#B9D3E6';
+      ctx.lineWidth = 2;
       ctx.stroke();
-    }
+
+      // 2. Clip to Sunken Trench Interior
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, trenchTop, w, trenchH, 8);
+      ctx.clip();
+
+      // Rich Dark-Wood Base Floor (#4A2E1B)
+      ctx.fillStyle = '#4A2E1B';
+      ctx.fillRect(x, trenchTop, w, trenchH);
+
+      // Subtle alternating plank tones for hand-crafted cartoon warmth
+      const plankH = 14;
+      for (let py = trenchTop; py < trenchTop + trenchH; py += plankH) {
+        const idx = Math.floor((py - trenchTop) / plankH);
+        ctx.fillStyle = idx % 2 === 0 ? '#533520' : '#452A18';
+        ctx.fillRect(x, py, w, plankH);
+
+        // Deep plank groove (#2C180C)
+        ctx.fillStyle = '#2C180C';
+        ctx.fillRect(x, py + plankH - 1.8, w, 1.8);
+
+        // Subtle plank wood-grain highlight
+        ctx.fillStyle = 'rgba(255, 224, 190, 0.06)';
+        ctx.fillRect(x + 4, py + 2, w - 8, 2);
+      }
+
+      // Vertical timber stringer beams (duckboard rails)
+      const rail1 = isLeft ? x + 24 : x + w - 30;
+      const rail2 = isLeft ? x + 58 : x + w - 64;
+      ctx.fillStyle = '#3B2314';
+      ctx.fillRect(rail1, trenchTop, 6, trenchH);
+      ctx.fillRect(rail2, trenchTop, 6, trenchH);
+      ctx.fillStyle = '#2C180C';
+      ctx.fillRect(rail1 + 5, trenchTop, 1.5, trenchH);
+      ctx.fillRect(rail2 + 5, trenchTop, 1.5, trenchH);
+
+      // Raised Firing Banquette Step along the front parapet side
+      const banqX = isLeft ? x + w - 26 : x;
+      ctx.fillStyle = '#5E3D26';
+      ctx.fillRect(banqX, trenchTop, 26, trenchH);
+      for (let py = trenchTop; py < trenchTop + trenchH; py += 16) {
+        ctx.fillStyle = '#2C180C';
+        ctx.fillRect(banqX, py + 14.5, 26, 1.5);
+      }
+      // Step drop-shadow onto lower trench floor
+      const stepEdgeX = isLeft ? banqX : banqX + 26;
+      const stepShadow = ctx.createLinearGradient(
+        stepEdgeX, 0,
+        isLeft ? stepEdgeX - 10 : stepEdgeX + 10, 0
+      );
+      stepShadow.addColorStop(0, 'rgba(20, 10, 4, 0.55)');
+      stepShadow.addColorStop(1, 'rgba(20, 10, 4, 0)');
+      ctx.fillStyle = stepShadow;
+      ctx.fillRect(isLeft ? stepEdgeX - 10 : stepEdgeX, trenchTop, 10, trenchH);
+
+      // 3. True 3D Inner Drop-Shadows on All 4 Trench Walls
+      // Top inner wall shadow
+      const topShadow = ctx.createLinearGradient(0, trenchTop, 0, trenchTop + 18);
+      topShadow.addColorStop(0, 'rgba(20, 10, 4, 0.65)');
+      topShadow.addColorStop(1, 'rgba(20, 10, 4, 0)');
+      ctx.fillStyle = topShadow;
+      ctx.fillRect(x, trenchTop, w, 18);
+
+      // Bottom inner wall shadow
+      const botShadow = ctx.createLinearGradient(0, trenchTop + trenchH, 0, trenchTop + trenchH - 14);
+      botShadow.addColorStop(0, 'rgba(20, 10, 4, 0.45)');
+      botShadow.addColorStop(1, 'rgba(20, 10, 4, 0)');
+      ctx.fillStyle = botShadow;
+      ctx.fillRect(x, trenchTop + trenchH - 14, w, 14);
+
+      // Left inner wall shadow
+      const leftShadow = ctx.createLinearGradient(x, 0, x + 18, 0);
+      leftShadow.addColorStop(0, 'rgba(20, 10, 4, 0.65)');
+      leftShadow.addColorStop(1, 'rgba(20, 10, 4, 0)');
+      ctx.fillStyle = leftShadow;
+      ctx.fillRect(x, trenchTop, 18, trenchH);
+
+      // Right inner wall shadow
+      const rightShadow = ctx.createLinearGradient(x + w, 0, x + w - 18, 0);
+      rightShadow.addColorStop(0, 'rgba(20, 10, 4, 0.65)');
+      rightShadow.addColorStop(1, 'rgba(20, 10, 4, 0)');
+      ctx.fillStyle = rightShadow;
+      ctx.fillRect(x + w - 18, trenchTop, 18, trenchH);
+
+      ctx.restore(); // end clip
+
+      // 4. Heavy Dark-Wood Revetment Rim Frame & Timber Posts
+      ctx.strokeStyle = '#2C180C';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(x, trenchTop, w, trenchH, 8);
+      ctx.stroke();
+
+      // Rear timber revetment posts with tiny snow caps
+      const postX = isLeft ? x - 3 : x + w - 4;
+      for (let py = trenchTop + 10; py < trenchTop + trenchH - 8; py += 26) {
+        ctx.fillStyle = '#4A2E1B';
+        ctx.strokeStyle = '#2C180C';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(postX, py, 7, 8, 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cozy snow dusting on post top
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.ellipse(postX + 3.5, py + 1.5, 3.2, 1.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    };
+
+    // Allied Left Trench (x: 95..195) & Enemy Right Trench (x: 605..705)
+    drawWoodenTrench(95, 100, true);
+    drawWoodenTrench(605, 100, false);
 
     ctx.restore();
   }

@@ -1,161 +1,170 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="uk">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>❄ SnowCraft ❄ — P2P Multiplayer & Tactical AI</title>
+  <title>❄ SnowCraft ❄ — Cozy Winter Trench Battle</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <div id="app">
-    <!-- Top Game Header -->
+    <!-- Top Compact Controls Bar -->
     <header class="game-header">
       <div class="header-title">
         <span class="snow-icon">⛄</span>
         <h1>SNOWCRAFT</h1>
-        <span id="netBadge" class="badge">Offline / Solo</span>
+        <span id="netBadge" class="badge">Solo</span>
       </div>
 
       <div class="header-controls">
-        <!-- Difficulty Selector -->
         <div class="setting-item">
-          <label for="difficultySelect">Difficulty:</label>
-          <select id="difficultySelect" class="ui-select">
-            <option value="easy">🟢 Easy (Новичок)</option>
-            <option value="normal" selected>🟡 Normal (Опытный)</option>
-            <option value="hard">🔴 Hard (Ветеран)</option>
+          <select id="difficultySelect" class="ui-select" title="Складність ботів">
+            <option value="easy">🟢 Easy</option>
+            <option value="normal" selected>🟡 Normal</option>
+            <option value="hard">🔴 Hard</option>
           </select>
         </div>
 
-        <!-- Mode Selector -->
         <div class="setting-item">
-          <label for="modeSelect">Mode:</label>
-          <select id="modeSelect" class="ui-select">
-            <option value="solo" selected>❄️ SnowCraft (Траншеї + 5с Спавн)</option>
+          <select id="modeSelect" class="ui-select" title="Режим гри">
+            <option value="solo" selected>❄️ Класика (Траншеї + 5с)</option>
             <option value="duel">⚔️ 1 vs 1 Duel (P2P)</option>
             <option value="team">👥 Team with Bots (P2P)</option>
             <option value="horde">🌊 Endless Horde</option>
-            <option value="defense_line">⚔️ Defense Line (10v10)</option>
-            <option value="trench_warfare">🪖 Trench Warfare (Окопна війна)</option>
+            <option value="defense_line">💣 Defense Line (10v10)</option>
+            <option value="trench_warfare">🪖 Trench Warfare (Окопи)</option>
           </select>
         </div>
 
-        <!-- Map Selector -->
         <div class="setting-item">
-          <label for="mapSelect">Map:</label>
-          <select id="mapSelect" class="ui-select">
+          <select id="mapSelect" class="ui-select" title="Карта">
             <option value="0" selected>🌲 Snowy Meadow</option>
             <option value="1">⛸️ Frozen Ice Lake</option>
             <option value="2">🏰 Pine Fortress</option>
             <option value="3">💨 Blizzard Ridge</option>
-            <option value="4">🛡️ Defense Line (Траншеї)</option>
-            <option value="5">🪖 Trench Warfare (Окопи)</option>
+            <option value="4">🛡️ Defense Line</option>
+            <option value="5">🪖 Trench Warfare</option>
           </select>
         </div>
 
-        <button id="soundBtn" class="ui-btn" title="Toggle Sound">🔊 Sound</button>
-        <button id="restartBtn" class="ui-btn primary-btn">↺ Reset</button>
+        <button id="soundBtn" class="ui-btn icon-btn" title="Звук">🔊</button>
+        <button id="restartBtn" class="ui-btn primary-btn" title="Перезапустити бій">↺ Reset</button>
       </div>
     </header>
 
-    <!-- Multiplayer P2P Room Toolbar -->
+    <!-- Compact P2P Bar (Single Clean Row) -->
     <div class="p2p-toolbar" id="p2pToolbar">
       <div class="p2p-group">
-        <button id="btnCreateRoom" class="ui-btn success-btn">➕ Create P2P Room</button>
+        <button id="btnCreateRoom" class="ui-btn success-btn">➕ P2P Room</button>
         <div class="join-box">
-          <input type="text" id="joinCodeInput" class="code-input" placeholder="ROOM CODE" maxlength="6" />
+          <input type="text" id="joinCodeInput" class="code-input" placeholder="CODE" maxlength="6" />
           <button id="btnJoinRoom" class="ui-btn primary-btn">Join</button>
         </div>
       </div>
 
-      <!-- Room Code Display (when room created/joined) -->
       <div id="roomBadgeContainer" class="room-badge-container hidden">
         <span class="room-label">ROOM:</span>
         <span id="roomCodeBadge" class="room-code">------</span>
-        <button id="btnCopyCode" class="ui-btn copy-btn" title="Copy Room Code">📋 Copy</button>
-        <span id="roomStatusText" class="room-status">Waiting for player 2...</span>
+        <button id="btnCopyCode" class="ui-btn copy-btn" title="Copy Room Code">📋</button>
+        <span id="roomStatusText" class="room-status">Waiting...</span>
         <button id="btnLeaveRoom" class="ui-btn danger-btn">Leave</button>
       </div>
 
-      <div class="scoreboard">
-        <span class="score player-score">🔴 Red: <b id="playerCount">3</b></span>
-        <span class="score vs-tag">VS</span>
-        <span class="score enemy-score">🟢 Green: <b id="enemyCount">3</b></span>
-        <span class="score spawn-badge" id="spawnBadge">⏳ Спавн: <b id="spawnTimer">5.0s</b></span>
+      <!-- Mode-specific action buttons -->
+      <div id="defenseHUD" class="mode-extra-hud hidden">
+        <span class="extra-pill red">💣 <b id="cannonRedHp">500</b></span>
+        <span class="extra-pill timer">⏳ <b id="reinforceTimer">00:07</b></span>
+        <span class="extra-pill green">💣 <b id="cannonGreenHp">500</b></span>
+        <button id="btnCannonControl" class="ui-btn danger-btn">💣 Мортира</button>
       </div>
 
-      <!-- Horde Mode HUD (shown only in horde mode) -->
-      <div id="hordeHUD" class="horde-hud hidden">
-        <span>⏱️ <b id="hordeTimer">00:00</b></span>
-        <span>🌊 Wave <b id="hordeWave">0</b></span>
-        <span>💀 Score: <b id="hordeScore">0</b></span>
+      <div id="trenchHUD" class="mode-extra-hud hidden">
+        <span class="extra-pill red">🔴 Резерв: <b id="trenchRedTickets">75</b></span>
+        <span class="extra-pill timer">⏳ <b id="trenchTimer">00:08</b></span>
+        <span class="extra-pill green">🟢 Резерв: <b id="trenchGreenTickets">75</b></span>
+        <span id="trenchSuddenDeath" class="sudden-death-badge hidden">⚠️ SUDDEN DEATH</span>
+        <button id="btnMGControl" class="ui-btn primary-btn">🔫 Кулемет</button>
       </div>
 
-      <!-- Defense Line Warfare HUD (shown only in defense_line mode) -->
-      <div id="defenseHUD" class="defense-hud hidden">
-        <span class="defense-hud-cannon red">💣 Red: <b id="cannonRedHp">500</b> HP</span>
-        <span class="defense-hud-timer">⏳ Next: <b id="reinforceTimer">00:07</b></span>
-        <span class="defense-hud-cannon green">💣 Green: <b id="cannonGreenHp">500</b> HP</span>
-        <button id="btnCannonControl" class="ui-btn danger-btn" title="Click or click cannon to aim">💣 Aim Cannon</button>
-      </div>
-
-      <!-- Trench Warfare Attrition HUD (shown only in trench_warfare mode) -->
-      <div id="trenchHUD" class="trench-hud hidden">
-        <span class="trench-tickets red">🔴 Reserves: <b id="trenchRedTickets">75</b></span>
-        <span class="trench-timer">⏳ Reinforce: <b id="trenchTimer">00:08</b></span>
-        <span class="trench-tickets green">🟢 Reserves: <b id="trenchGreenTickets">75</b></span>
-        <span id="trenchSuddenDeath" class="sudden-death-badge hidden">⚠️ SUDDEN DEATH!</span>
-        <button id="btnMGControl" class="ui-btn primary-btn" title="Click to aim stationary snow machine gun">🔫 Aim MG</button>
+      <div id="hordeHUD" class="mode-extra-hud hidden">
+        <span class="extra-pill timer">⏱️ <b id="hordeTimer">00:00</b></span>
+        <span class="extra-pill">🌊 Хвиля <b id="hordeWave">0</b></span>
+        <span class="extra-pill">💀 <b id="hordeScore">0</b></span>
       </div>
     </div>
 
-    <!-- Canvas Wrapper (800x600 native) -->
+    <!-- Canvas Wrapper (800x600 native) with Floating Top Capsule HUD -->
     <div class="canvas-wrapper">
+      <!-- Centered Floating Capsule HUD -->
+      <div class="floating-hud" id="floatingHud">
+        <div class="hud-pill red-pill">
+          <span class="pill-dot red"></span>
+          <span>Червоні</span>
+          <b id="playerCount">3</b>
+        </div>
+
+        <div class="hud-center-pill" id="spawnBadge">
+          <span>⏳</span>
+          <b id="spawnTimer">5.0s</b>
+        </div>
+
+        <div class="hud-pill green-pill">
+          <b id="enemyCount">3</b>
+          <span>Зелені</span>
+          <span class="pill-dot green"></span>
+        </div>
+
+        <button id="btnRules" class="hud-rules-btn" title="Відкрити правила гри">📖 Правила</button>
+      </div>
+
       <canvas id="gameCanvas" width="800" height="600"></canvas>
 
-      <!-- Status Banner Overlay (Victory / Defeat / Hint) -->
+      <!-- Status Banner Overlay (Victory / Defeat) -->
       <div id="statusBanner" class="status-banner hidden">
         <h2 id="bannerTitle">VICTORY!</h2>
         <p id="bannerDesc">All enemy snow-fighters knocked out.</p>
         <button id="bannerActionBtn" class="ui-btn primary-btn">Play Again</button>
       </div>
     </div>
+  </div>
 
-    <!-- Quick Controls Instructions -->
-    <footer class="controls-guide">
-      <div class="guide-item">
-        <span class="key-icon">🖱️ Drag</span>
-        <span><b>Drag-and-Drop:</b> Move unit position on map</span>
+  <!-- Frosted Glass Ukrainian Rules Modal -->
+  <div id="rulesModal" class="rules-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="rulesModalTitle">
+    <div class="rules-modal-card">
+      <div class="rules-modal-header">
+        <h2 id="rulesModalTitle">❄️ Правила гри SnowCraft</h2>
+        <button id="btnCloseRules" class="rules-close-btn" aria-label="Закрити правила" title="Закрити (Esc)">✖</button>
       </div>
-      <div class="guide-item">
-        <span class="key-icon">🎯 Right-Hold or Hold</span>
-        <span><b>Aim & Charge:</b> Hold on unit to charge throw arc</span>
+
+      <div class="rules-modal-body">
+        <section class="rules-section">
+          <h3>🎮 Керування</h3>
+          <p>
+            <strong>Перетягування (рух):</strong> затисніть бійця ЛКМ і перетягніть у потрібну точку або клікніть по снігу.<br />
+            <strong>Затискання ЛКМ/ПКМ (заряд сили кидка):</strong> утримуйте кнопку миші на бійці або ПКМ для прицілювання по дузі.<br />
+            <strong>Відпускання (постріл):</strong> відпустіть кнопку миші, щоб запустити сніжку у ціль.
+          </p>
+        </section>
+
+        <section class="rules-section">
+          <h3>🛡️ Укриття та зброя</h3>
+          <p>
+            <strong>Снігові насипи та бруствери:</strong> витримують 3 влучання (або більше на лінії траншей), після чого руйнуються.<br />
+            <strong>Ялинки:</strong> неруйнівне укриття від прямих сніжок.<br />
+            <strong>Снігові іглу, мортира та кулемети зі стрільцями:</strong> іглу в центрі дають укриття на 3 влучання; мортира стріляє навісним сплешем; станковий кулемет працює лише тоді, коли за ним стоїть боєць у слоті траншеї.
+          </p>
+        </section>
+
+        <section class="rules-section">
+          <h3>⚔️ Тактика</h3>
+          <p>
+            <strong>Ролі бійців:</strong> штурмовики та флангери обходять укриття, артилерія та снайпери працюють здалеку, стрільці тримають бруствер.<br />
+            <strong>Ремонт стін інженерами:</strong> інженери залишаються в окопі та відновлюють пошкоджені снігові блоки.<br />
+            <strong>Перемога:</strong> в окопному режимі перемагає команда, яка повністю виснажить резерви ворога; у класичному режимі підкріплення прибуває кожні 5 секунд.
+          </p>
+        </section>
       </div>
-      <div class="guide-item">
-        <span class="key-icon">❄️ Release</span>
-        <span><b>Throw:</b> Release to fire snowball at target</span>
-      </div>
-      <div class="guide-item">
-        <span class="key-icon">🛡️ Covers</span>
-        <span><b>Snowbanks:</b> 3 hits to break | <b>Trees:</b> Indestructible</span>
-      </div>
-      <div class="guide-item">
-        <span class="key-icon">🤖 Living Squad</span>
-        <span><b>AI Roles:</b> ⚡Pusher baits | 🗡️Flanker surrounds | 🎯Artillery snipes</span>
-      </div>
-      <div class="guide-item">
-        <span class="key-icon">🌊 Horde Mode</span>
-        <span><b>Endless Waves:</b> ⚡Rushers charge | 🛡️Guardians hold | 🎯Snipers artillery</span>
-      </div>
-      <div class="guide-item">
-        <span class="key-icon">💣 Snow-Cannon</span>
-        <span><b>Frontline Mortar:</b> Stand by base cannon to manually aim heavy splash artillery</span>
-      </div>
-      <div class="guide-item">
-        <span class="key-icon">🪖 Trench Warfare</span>
-        <span><b>Attrition:</b> 🔨Engineers rebuild barriers | 🎯Riflemen pop-up | ⚔️Raiders breach | 🔫Machine Guns</span>
-      </div>
-    </footer>
+    </div>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

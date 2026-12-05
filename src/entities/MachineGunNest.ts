@@ -43,7 +43,7 @@ export class MachineGunNest {
   }
 
   public get isManned(): boolean {
-    return (this.mannedBy !== null && this.mannedBy.isAlive && this.mannedBy.stunTimer <= 0) || this.isPlayerControlled;
+    return this.mannedBy !== null && this.mannedBy.isAlive && this.mannedBy.stunTimer <= 0;
   }
 
   public get isReadyToBurst(): boolean {
@@ -142,12 +142,16 @@ export class MachineGunNest {
       if (!this.mannedBy.isAlive || distToSlot > 34 || this.mannedBy.stunTimer > 0) {
         this.mannedBy.isManningGun = false;
         this.mannedBy = null;
+        this.isPlayerControlled = false;
         this.burstShotsRemaining = 0; // Immediately stop firing if gunner leaves or dies!
       } else {
         // Keep gunner anchored at weapon controls
         this.mannedBy.isManningGun = true;
         this.mannedBy.facing = this.team === 'player' ? 1 : -1;
       }
+    } else if (this.isPlayerControlled) {
+      // No active unit occupying the slot — drop manual control
+      this.isPlayerControlled = false;
     }
 
     // Check if an available friendly unit has stepped into the gunner slot trigger zone (< 26px)

@@ -214,6 +214,21 @@ export class Game {
   }
 
   public togglePlayerMGControl(specificNest?: MachineGunNest | null): void {
+    const assignGunnerToNest = (nest: MachineGunNest): boolean => {
+      if (nest.mannedBy && nest.mannedBy.isAlive) return true;
+      const gunner =
+        (this.input.selectedUnit && this.input.selectedUnit.team === 'player' && this.input.selectedUnit.isAlive
+          ? this.input.selectedUnit
+          : this.playerUnits.find(u => u.isAlive && u.canAct && !u.isManningGun)) || null;
+      if (!gunner) return false;
+      const slot = nest.getGunnerSlot();
+      gunner.setPosition(slot.x, slot.y);
+      gunner.isManningGun = true;
+      gunner.facing = 1;
+      nest.mannedBy = gunner;
+      return true;
+    };
+
     if (specificNest === null) {
       if (this.activeControlledNest) {
         this.activeControlledNest.isPlayerControlled = false;
@@ -223,7 +238,7 @@ export class Game {
       if (this.activeControlledNest === specificNest) {
         this.activeControlledNest.isPlayerControlled = false;
         this.activeControlledNest = null;
-      } else {
+      } else if (assignGunnerToNest(specificNest)) {
         if (this.activeControlledNest) this.activeControlledNest.isPlayerControlled = false;
         this.activeControlledNest = specificNest;
         this.activeControlledNest.isPlayerControlled = true;
@@ -233,14 +248,14 @@ export class Game {
       if (this.activeControlledNest) {
         this.activeControlledNest.isPlayerControlled = false;
         this.activeControlledNest = null;
-      } else if (friendlyNests.length > 0) {
+      } else if (friendlyNests.length > 0 && assignGunnerToNest(friendlyNests[0])) {
         this.activeControlledNest = friendlyNests[0];
         this.activeControlledNest.isPlayerControlled = true;
       }
     }
 
     if (this.btnMGControlEl) {
-      this.btnMGControlEl.textContent = this.activeControlledNest ? '🎯 Exit MG' : '🔫 Aim MG';
+      this.btnMGControlEl.textContent = this.activeControlledNest ? '🎯 Вийти з кулемета' : '🔫 Кулемет';
       this.btnMGControlEl.className = this.activeControlledNest ? 'ui-btn success-btn' : 'ui-btn primary-btn';
     }
   }
@@ -571,12 +586,19 @@ export class Game {
     this.isGameOver = state.gameOver;
 
     // Synchronize units
+    const remoteIds = new Set(state.units.map(u => u.id));
+    this.playerUnits = this.playerUnits.filter(u => remoteIds.has(u.id));
+    this.enemyUnits = this.enemyUnits.filter(u => remoteIds.has(u.id));
+
     for (const uData of state.units) {
       let u = [...this.playerUnits, ...this.enemyUnits].find(unit => unit.id === uData.id);
       if (!u) {
         u = new Unit(uData.id, uData.team, uData.x, uData.y);
         if (uData.team === 'player') this.playerUnits.push(u);
         else this.enemyUnits.push(u);
+      }
+      if (uData.hp < u.hp) {
+        u.hpBarTimer = 3.2;
       }
       u.x = uData.x;
       u.y = uData.y;
@@ -652,6 +674,8 @@ export class Game {
     this.snowballs = [];
     this.powerups = [];
     this.fallenUnits = [];
+    this.assets.footsteps = [];
+    this.assets.flyingDebris = [];
     this.powerupSpawnTimer = 8;
     this.botAI.reset();
     if (this.statusBannerEl) this.statusBannerEl.classList.add('hidden');
@@ -1196,10 +1220,14 @@ export class Game {
       const iceBounds = this.currentMap.hasIce ? this.currentMap.iceBounds : undefined;
 
       // 3. Update Units
-      for (const u of this.playerUnits) {
-        u.inTrenchBed = u.x >= 90 && u.x <= 195;
+      const updateUnitWithFootsteps = (u: Unit, isPlayerSide: boolean): void => {
+        const prevX = u.x;
+        const prevY = u.y;
+        u.inTrenchBed = isPlayerSide ? (u.x >= 90 && u.x <= 195) : (u.x >= 605 && u.x <= 710);
         if (this.mode === 'trench_warfare') {
-          u.isManningGun = this.machineGunNests.some(n => n.mannedBy === u || (n.isPlayerControlled && u === this.input.selectedUnit && Math.hypot(u.x - n.x, u.y - n.y) < 38));
+          u.isManningGun = isPlayerSide
+            ? this.machineGunNests.some(n => n.mannedBy === u || (n.isPlayerControlled && u === this.input.selectedUnit && Math.hypot(u.x - n.x, u.y - n.y) < 38))
+            : this.machineGunNests.some(n => n.mannedBy === u);
           const inWire = this.barbwires.some(w => w.containsUnit(u.x, u.y, u.radius));
           let spd = u.role === 'raider' ? 165 : 140;
           if (u.bootsCount === 1) spd *= 0.75;
@@ -1212,24 +1240,22 @@ export class Game {
           u.x = res.x;
           u.y = res.y;
         }
-      }
-      for (const u of this.enemyUnits) {
-        u.inTrenchBed = u.x >= 605 && u.x <= 710;
-        if (this.mode === 'trench_warfare') {
-          u.isManningGun = this.machineGunNests.some(n => n.mannedBy === u);
-          const inWire = this.barbwires.some(w => w.containsUnit(u.x, u.y, u.radius));
-          let spd = u.role === 'raider' ? 165 : 140;
-          if (u.bootsCount === 1) spd *= 0.75;
-          else if (u.bootsCount === 0) spd *= 0.58;
-          u.speed = inWire ? Math.min(spd, 70) : spd;
+        // Leave subtle footsteps in the snow outside wooden trenches and ice
+        if (u.isAlive && !u.inTrenchBed && !u.onIce) {
+          const moved = Math.hypot(u.x - prevX, u.y - prevY);
+          if (moved > 0.2) {
+            u.stepDistAccum += moved;
+            if (u.stepDistAccum >= 18) {
+              u.stepDistAccum = 0;
+              const angle = Math.atan2(u.y - prevY, u.x - prevX);
+              this.assets.addFootstep(u.x, u.y + 13, angle);
+            }
+          }
         }
-        u.update(dt, this.obstacles, this.width, this.height, iceBounds);
-        for (const b of this.snowBarriers) {
-          const res = b.resolveUnitCollision(u.x, u.y, u.radius);
-          u.x = res.x;
-          u.y = res.y;
-        }
-      }
+      };
+
+      for (const u of this.playerUnits) updateUnitWithFootsteps(u, true);
+      for (const u of this.enemyUnits) updateUnitWithFootsteps(u, false);
 
       // 4. Power-Up Spawning & Collection
       this.powerupSpawnTimer -= dt;
@@ -1562,9 +1588,12 @@ export class Game {
         for (const nest of this.machineGunNests) {
           const friendly = nest.team === 'player' ? this.playerUnits : this.enemyUnits;
           const enemy = nest.team === 'player' ? this.enemyUnits : this.playerUnits;
-          nest.update(dt, friendly, enemy, (mNest, targetPos) => {
+          nest.update(dt, friendly, enemy, (mNest, _muzzlePos, targetPos) => {
             this.fireMachineGunShot(mNest, targetPos);
           });
+        }
+        if (this.activeControlledNest && !this.activeControlledNest.isPlayerControlled) {
+          this.togglePlayerMGControl(null);
         }
 
         // 3. Update TrenchDirector (reserve ticket countdown, 8s waves, coordinated raids)
@@ -1831,14 +1860,20 @@ export class Game {
     if (this.playerCountEl) this.playerCountEl.textContent = pCount.toString();
     if (this.enemyCountEl) this.enemyCountEl.textContent = eCount.toString();
 
-    // 5-Second Reinforcement countdown in Solo/Team Snowcraft
-    if (this.mode === 'solo' || this.mode === 'team') {
-      if (this.spawnBadgeEl) this.spawnBadgeEl.classList.remove('hidden');
-      if (this.spawnTimerEl) {
+    // Floating Capsule Center Pill (mode-aware timer/reserves)
+    if (this.spawnBadgeEl && this.spawnTimerEl) {
+      this.spawnBadgeEl.classList.remove('hidden');
+      if (this.mode === 'solo' || this.mode === 'team') {
         this.spawnTimerEl.textContent = `${Math.max(0, this.spawnTimer).toFixed(1)}s`;
+      } else if (this.mode === 'trench_warfare') {
+        this.spawnTimerEl.textContent = `${this.trenchDirector.alliedTickets} | ${this.trenchDirector.formattedCountdown} | ${this.trenchDirector.enemyTickets}`;
+      } else if (this.mode === 'defense_line') {
+        this.spawnTimerEl.textContent = this.defenseDirector.formattedReinforcementCountdown;
+      } else if (this.mode === 'horde') {
+        this.spawnTimerEl.textContent = `${this.hordeDirector.formattedTime} • W${this.hordeDirector.waveNumber}`;
+      } else {
+        this.spawnTimerEl.textContent = 'VS';
       }
-    } else {
-      if (this.spawnBadgeEl) this.spawnBadgeEl.classList.add('hidden');
     }
 
     if (this.mode === 'horde') {
@@ -1907,24 +1942,26 @@ export class Game {
     const ctx = this.ctx;
     const map = this.currentMap;
 
-    // 1. Map Snow Surface Gradient
+    // 1. Soft Cozy Snow Surface Gradient (#E3EEF8 to #F4F9FD)
     const grad = ctx.createLinearGradient(0, 0, 0, this.height);
     grad.addColorStop(0, map.bgTop);
-    grad.addColorStop(0.5, '#eef6fd');
     grad.addColorStop(1, map.bgBottom);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // Center division line in snow
+    // Subtle Center Snow Line
     ctx.save();
     ctx.setLineDash([8, 8]);
-    ctx.strokeStyle = 'rgba(150, 195, 235, 0.4)';
+    ctx.strokeStyle = 'rgba(185, 211, 230, 0.55)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(this.width / 2, 0);
     ctx.lineTo(this.width / 2, this.height);
     ctx.stroke();
     ctx.restore();
+
+    // 1b. Subtle Snow Footsteps left by moving units
+    this.assets.drawFootsteps(ctx);
 
     // 2. Frozen Ice Lake Surface
     if (map.hasIce && map.iceBounds) {
@@ -2071,10 +2108,17 @@ export class Game {
           role: u.role,
           shieldHp: u.shieldHp,
           activePowerup: u.activePowerup,
-          speechText: u.speechText,
+          speechText: null,
           onIce: u.onIce,
           archetypeRole: (u.role === 'guardian' || u.role === 'sniper' || u.role === 'rusher' || u.role === 'vanguard' || u.role === 'engineer' || u.role === 'rifleman' || u.role === 'raider') ? u.role : undefined,
-          isRepairing: !!(u as any).isRepairing
+          isRepairing: !!(u as any).isRepairing,
+          hasHat: u.hasHat,
+          bootsCount: u.bootsCount,
+          hasLeftArm: u.hasLeftArm,
+          hasRightArm: u.hasRightArm,
+          isManningGun: u.isManningGun,
+          inTrenchBed: u.inTrenchBed,
+          hpBarTimer: u.hpBarTimer
         },
         isSelected
       );

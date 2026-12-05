@@ -61,6 +61,10 @@ export class Unit {
   public speechText: string | null = null;
   public speechTimer: number = 0;
 
+  // Auto-fading HP bar timer (activates on hit) & footstep accumulator
+  public hpBarTimer: number = 0;
+  public stepDistAccum: number = 0;
+
   public walkAnim: number = 0;
   public readonly radius: number = 15;
 
@@ -181,6 +185,7 @@ export class Unit {
     }
 
     this.hp -= damage;
+    this.hpBarTimer = 3.2; // Show auto-fading HP bar after hit
     this.chargePower = 0;
     this.aimTarget = null;
 
@@ -268,6 +273,11 @@ export class Unit {
     if (this.speechTimer > 0) {
       this.speechTimer -= dt;
       if (this.speechTimer <= 0) this.speechText = null;
+    }
+
+    // Auto-fading HP bar countdown
+    if (this.hpBarTimer > 0) {
+      this.hpBarTimer = Math.max(0, this.hpBarTimer - dt);
     }
 
     // Stun countdown

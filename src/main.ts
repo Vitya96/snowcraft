@@ -141,7 +141,7 @@ function bootstrapGame(): void {
   if (soundBtn) {
     soundBtn.addEventListener('click', () => {
       const isMuted = game.sound.toggleMute();
-      soundBtn.textContent = isMuted ? '🔇 Muted' : '🔊 Sound';
+      soundBtn.textContent = isMuted ? '🔇' : '🔊';
     });
   }
 
@@ -174,6 +174,43 @@ function bootstrapGame(): void {
       game.toggleCannonControl();
     });
   }
+
+  // 8. Ukrainian Rules Glassmorphism Modal (non-blocking; canvas loop keeps running)
+  const btnRules = document.getElementById('btnRules');
+  const rulesModal = document.getElementById('rulesModal');
+  const btnCloseRules = document.getElementById('btnCloseRules');
+
+  const openRulesModal = (): void => {
+    rulesModal?.classList.remove('hidden');
+  };
+  const closeRulesModal = (): void => {
+    rulesModal?.classList.add('hidden');
+  };
+
+  if (btnRules && rulesModal) {
+    btnRules.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRulesModal();
+    });
+  }
+
+  if (btnCloseRules) {
+    btnCloseRules.addEventListener('click', closeRulesModal);
+  }
+
+  if (rulesModal) {
+    rulesModal.addEventListener('click', (e) => {
+      if (e.target === rulesModal) {
+        closeRulesModal();
+      }
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && rulesModal && !rulesModal.classList.contains('hidden')) {
+      closeRulesModal();
+    }
+  });
 }
 
 if (document.readyState === 'loading') {
