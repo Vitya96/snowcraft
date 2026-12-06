@@ -23,7 +23,8 @@ import { Barbwire } from '../entities/Barbwire';
 import { MachineGunNest } from '../entities/MachineGunNest';
 import { TrenchDirector } from '../trench/TrenchDirector';
 import { AvalancheHazard } from '../entities/AvalancheBall';
-import { AIDifficulty, AIRole, GameMode, GameStateSync, GuestInputAim, GuestInputKeys, MapDefinition, MatchPhase, NetworkMessage, PowerUpType, Team, UnitState } from '../types';
+import { ThermosProjectile } from '../entities/ThermosProjectile';
+import { AIDifficulty, AIRole, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestInputAim, GuestInputKeys, MapDefinition, MatchPhase, NetworkMessage, PowerUpType, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
 
 export class Game {
   public canvas: HTMLCanvasElement;
@@ -35,8 +36,8 @@ export class Game {
   public botAI: TacticalBotAI;
   public network: PeerNetwork;
 
-  public readonly width: number = 800;
-  public readonly height: number = 600;
+  public readonly width: number = 1280;
+  public readonly height: number = 720;
 
   public mode: GameMode = 'solo';
   public difficulty: AIDifficulty = 'normal';
@@ -90,6 +91,17 @@ export class Game {
   public hostReady: boolean = false;
   public guestReady: boolean = false;
   public avalanche: AvalancheHazard = new AvalancheHazard();
+
+  // Animated Center Christmas Tree, Funny Hazards & Combat Medic Entities
+  public readonly christmasTree = { x: 640, y: 360, radius: 34 };
+  public snowDrifts: SnowDriftZone[] = [];
+  public droppedBoots: DroppedBootItem[] = [];
+  public catapults: SnowCatapultData[] = [];
+  public thermoses: ThermosProjectile[] = [];
+  public campfires: CampfireData[] = [];
+  private nextBootId: number = 1;
+  private nextThermosId: number = 1;
+  private nextCampfireId: number = 1;
 
   // Persistent Match Stats (for Firebase Firestore Leaderboard)
   public matchElapsedSec: number = 0;
@@ -568,9 +580,9 @@ export class Game {
 
   public getPlacementBounds(team: Team): { minX: number; maxX: number; minY: number; maxY: number } {
     if (team === 'player') {
-      return { minX: 28, maxX: 202, minY: 56, maxY: this.height - 56 };
+      return { minX: 30, maxX: 255, minY: 54, maxY: this.height - 54 };
     }
-    return { minX: this.width - 202, maxX: this.width - 28, minY: 56, maxY: this.height - 56 };
+    return { minX: this.width - 255, maxX: this.width - 30, minY: 54, maxY: this.height - 54 };
   }
 
   public clampToPlacementBounds(team: Team, x: number, y: number): { x: number; y: number } {
@@ -876,6 +888,12 @@ export class Game {
       u.role = uData.role;
       u.activePowerup = uData.activePowerup || null;
       u.speechText = uData.speechText || null;
+      if (uData.hasHat !== undefined) u.hasHat = uData.hasHat;
+      if (uData.bootsCount !== undefined) u.bootsCount = uData.bootsCount;
+      if (uData.isCrawling !== undefined) u.isCrawling = uData.isCrawling;
+      if (uData.isTripped !== undefined) u.isTripped = uData.isTripped;
+      if (uData.flightZ !== undefined) u.flightZ = uData.flightZ;
+      if (uData.flightAngle !== undefined) u.flightAngle = uData.flightAngle;
 
       // Preserve smooth local RMB charging arc on Guest's own controlled Green unit
       const preserveLocalAim =
@@ -953,14 +971,32 @@ export class Game {
       return pu;
     });
 
+    // Synchronize Funny Hazards & Medic Entities
+    if (state.droppedBoots) this.droppedBoots = state.droppedBoots.map(b => ({ ...b }));
+    if (state.campfires) this.campfires = state.campfires.map(c => ({ ...c }));
+    if (state.catapults) this.catapults = state.catapults.map(c => ({ ...c }));
+    if (state.snowDrifts) this.snowDrifts = state.snowDrifts.map(d => ({ ...d }));
+    if (state.thermoses) {
+      this.thermoses = state.thermoses.map(thData => {
+        const th = new ThermosProjectile(thData.id, thData.cx, thData.groundY, thData.cx, thData.groundY, 0, thData.ownerTeam);
+        th.cx = thData.cx;
+        th.cy = thData.cy;
+        th.cz = thData.cz;
+        th.groundY = thData.groundY;
+        th.dead = thData.dead;
+        return th;
+      });
+    }
+
     // Check game over banner on guest
     if (state.gameOver) {
-      const isVictory = state.winner === 'enemy'; // Guest is 'enemy' (Green) team
-      this.showStatusBanner(
-        isVictory,
-        isVictory ? 'VICTORY!' : 'DEFEAT!',
-        isVictory ? 'You knocked out the Host squad!' : 'Your squad was knocked out!'
-      );
+      const winnerTeam = state.winner === 'player' ? 'player' : 'enemy';
+      const isVictory = winnerTeam === 'enemy'; // Guest is 'enemy' (Green) team
+      const title = winnerTeam === 'player' ? 'Червоні Перемогли!' : 'Зелені Перемогли!';
+      const desc = isVictory
+        ? 'Ваша команда Зелених перемогла команду Хоста!'
+        : 'Команда Червоних перемогла у цьому бою.';
+      this.showStatusBanner(isVictory, title, desc);
     }
 
     this.updateHUD();
@@ -971,12 +1007,29 @@ export class Game {
     this.snowballs = [];
     this.powerups = [];
     this.fallenUnits = [];
+    this.droppedBoots = [];
+    this.thermoses = [];
+    this.campfires = [];
     this.assets.footsteps = [];
     this.assets.snowSplashes = [];
     this.assets.flyingDebris = [];
     this.powerupSpawnTimer = 8;
     this.botAI.reset();
     this.avalanche.reset();
+
+    // 4 Deep Snow Drift hazard patches in No Man's Land (slows speed + 5% trip or lost-boot chance!)
+    this.snowDrifts = [
+      { id: 1, x: 475, y: 275, rx: 64, ry: 34 },
+      { id: 2, x: 805, y: 275, rx: 64, ry: 34 },
+      { id: 3, x: 475, y: 455, rx: 64, ry: 34 },
+      { id: 4, x: 805, y: 455, rx: 64, ry: 34 }
+    ];
+
+    // 2 Wooden Snow Catapults (1 on each team's side, launches fighters across the battlefield!)
+    this.catapults = [
+      { id: 1, team: 'player', x: 278, y: 618, targetX: 930, targetY: 245, cooldown: 0, armAngle: 0 },
+      { id: 2, team: 'enemy',  x: 1002, y: 618, targetX: 350, targetY: 245, cooldown: 0, armAngle: 0 }
+    ];
 
     // Start in 10-second Pre-Battle Placement Phase
     this.matchPhase = 'placement';
@@ -1028,98 +1081,92 @@ export class Game {
       this.nextUnitId = 30;
       this.activeControlledNest = null;
 
-      // 10 vs 10 Squads: 3 Engineers, 5 Riflemen, 2 Raiders
+      // 10 vs 10 Squads: 2 Engineers, 1 Combat Medic, 5 Riflemen, 2 Raiders (scaled for 1280x720)
       this.playerUnits = [
-        // 3 Engineers (trench constructors)
-        new Unit(1, 'player', 125, 160),
-        new Unit(2, 'player', 125, 300),
-        new Unit(3, 'player', 125, 440),
-        // 5 Riflemen (parapet edge shooters)
-        new Unit(4, 'player', 165, 120),
-        new Unit(5, 'player', 165, 210),
-        new Unit(6, 'player', 165, 300),
-        new Unit(7, 'player', 165, 390),
-        new Unit(8, 'player', 165, 480),
-        // 2 Raiders (flank / raid rushers)
-        new Unit(9, 'player', 135, 230),
-        new Unit(10, 'player', 135, 370)
+        new Unit(1, 'player', 142, 165),
+        new Unit(2, 'player', 142, 360),
+        new Unit(3, 'player', 142, 555),
+        new Unit(4, 'player', 192, 120),
+        new Unit(5, 'player', 192, 235),
+        new Unit(6, 'player', 192, 360),
+        new Unit(7, 'player', 192, 485),
+        new Unit(8, 'player', 192, 600),
+        new Unit(9, 'player', 155, 275),
+        new Unit(10, 'player', 155, 445)
       ];
 
       this.playerUnits.forEach((u, i) => {
         u.isBot = (i !== 5); // Unit 6 (index 5) is human player!
         u.difficulty = this.difficulty;
-        if (i < 3) {
+        if (i === 2) {
+          u.role = 'medic';
+        } else if (i < 3) {
           u.role = 'engineer';
-          u.maxHp = 3;
-          u.hp = 3;
         } else if (i < 8) {
           u.role = 'rifleman';
         } else {
           u.role = 'raider';
-          u.speed = 165;
+          u.baseSpeed = 175;
+          u.speed = 175;
         }
       });
 
       this.enemyUnits = [
-        // 3 Engineers
-        new Unit(11, 'enemy', 675, 160),
-        new Unit(12, 'enemy', 675, 300),
-        new Unit(13, 'enemy', 675, 440),
-        // 5 Riflemen
-        new Unit(14, 'enemy', 635, 120),
-        new Unit(15, 'enemy', 635, 210),
-        new Unit(16, 'enemy', 635, 300),
-        new Unit(17, 'enemy', 635, 390),
-        new Unit(18, 'enemy', 635, 480),
-        // 2 Raiders
-        new Unit(19, 'enemy', 665, 230),
-        new Unit(20, 'enemy', 665, 370)
+        new Unit(11, 'enemy', 1138, 165),
+        new Unit(12, 'enemy', 1138, 360),
+        new Unit(13, 'enemy', 1138, 555),
+        new Unit(14, 'enemy', 1088, 120),
+        new Unit(15, 'enemy', 1088, 235),
+        new Unit(16, 'enemy', 1088, 360),
+        new Unit(17, 'enemy', 1088, 485),
+        new Unit(18, 'enemy', 1088, 600),
+        new Unit(19, 'enemy', 1125, 275),
+        new Unit(20, 'enemy', 1125, 445)
       ];
 
       this.enemyUnits.forEach((u, i) => {
         u.isBot = true;
         u.difficulty = this.difficulty;
-        if (i < 3) {
+        if (i === 2) {
+          u.role = 'medic';
+        } else if (i < 3) {
           u.role = 'engineer';
-          u.maxHp = 3;
-          u.hp = 3;
         } else if (i < 8) {
           u.role = 'rifleman';
         } else {
           u.role = 'raider';
-          u.speed = 165;
+          u.baseSpeed = 175;
+          u.speed = 175;
         }
       });
 
-      // Segmented Snow Barriers along parapets (with gaps for mounted machine guns)
-      // Allies at x = 184 (MG at y = 175 and y = 425)
+      // Segmented Snow Barriers along parapets (wide >=65px gaps for smooth pathfinding & MG mounts)
       this.snowBarriers = [
-        new SnowBarrier(1, 'player', 184, 80, 22, 75, 8),    // y: 80 to 155
-        new SnowBarrier(2, 'player', 184, 195, 22, 130, 8),  // y: 195 to 325
-        new SnowBarrier(3, 'player', 184, 330, 22, 75, 8),   // y: 330 to 405
-        new SnowBarrier(4, 'player', 184, 445, 22, 75, 8),   // y: 445 to 520
+        new SnowBarrier(1, 'player', 218, 72, 22, 95, 8),
+        new SnowBarrier(2, 'player', 218, 242, 22, 115, 8),
+        new SnowBarrier(3, 'player', 218, 385, 22, 100, 8),
+        new SnowBarrier(4, 'player', 218, 560, 22, 95, 8),
 
-        // Enemies at x = 594 (MG at y = 175 and y = 425)
-        new SnowBarrier(5, 'enemy', 594, 80, 22, 75, 8),     // y: 80 to 155
-        new SnowBarrier(6, 'enemy', 594, 195, 22, 130, 8),   // y: 195 to 325
-        new SnowBarrier(7, 'enemy', 594, 330, 22, 75, 8),    // y: 330 to 405
-        new SnowBarrier(8, 'enemy', 594, 445, 22, 75, 8)     // y: 445 to 520
+        new SnowBarrier(5, 'enemy', 1040, 72, 22, 95, 8),
+        new SnowBarrier(6, 'enemy', 1040, 242, 22, 115, 8),
+        new SnowBarrier(7, 'enemy', 1040, 385, 22, 100, 8),
+        new SnowBarrier(8, 'enemy', 1040, 560, 22, 95, 8)
       ];
 
       // Barbwire in No Man's Land
       this.barbwires = [
-        new Barbwire(1, 310, 100, 24, 110),
-        new Barbwire(2, 310, 390, 24, 110),
-        new Barbwire(3, 466, 100, 24, 110),
-        new Barbwire(4, 466, 390, 24, 110)
+        new Barbwire(1, 395, 110, 24, 120),
+        new Barbwire(2, 395, 490, 24, 120),
+        new Barbwire(3, 861, 110, 24, 120),
+        new Barbwire(4, 861, 490, 24, 120)
       ];
 
-      // Machine Gun Nests mounted directly on parapet rims (clean line of fire facing No Man's Land)
+      // Machine Gun Nests mounted directly on parapet rims
       this.machineGunNests = [
-        new MachineGunNest(1, 'player', 195, 175),
-        new MachineGunNest(2, 'player', 195, 425),
-        new MachineGunNest(3, 'enemy',  605, 175),
-        new MachineGunNest(4, 'enemy',  605, 425)
+        new MachineGunNest(1, 'player', 232, 205),
+        new MachineGunNest(2, 'player', 232, 520),
+        new MachineGunNest(3, 'enemy',  1048, 205),
+        new MachineGunNest(4, 'enemy',  1048, 520)
       ];
 
       if (this.hordeHUDEl) this.hordeHUDEl.classList.add('hidden');
@@ -1132,71 +1179,66 @@ export class Game {
       if (this.trenchHUDEl) this.trenchHUDEl.classList.add('hidden');
 
       // === DEFENSE LINE: 10 vs 10 SQUADS + SNOW CANNONS ===
-      this.playerCannon = new SnowCannon(1, 'player', 65, 300);
-      this.enemyCannon  = new SnowCannon(2, 'enemy', 735, 300);
+      this.playerCannon = new SnowCannon(1, 'player', 85, 360);
+      this.enemyCannon  = new SnowCannon(2, 'enemy', 1195, 360);
       this.defenseDirector.reset();
       this.mortarSnowballs = [];
       this.nextMortarId = 1;
       this.nextUnitId = 25;
 
-      // Allied Squad (10 units)
       this.playerUnits = [
-        // 4 Frontline Vanguards
-        new Unit(1, 'player', 290, 160),
-        new Unit(2, 'player', 310, 240),
-        new Unit(3, 'player', 310, 360),
-        new Unit(4, 'player', 290, 440),
-        // 4 Defenders (Guardians: 4 HP)
-        new Unit(5, 'player', 200, 140),
-        new Unit(6, 'player', 200, 240),
-        new Unit(7, 'player', 200, 360),
-        new Unit(8, 'player', 200, 460),
-        // 2 Snipers (Base wall defence)
-        new Unit(9, 'player', 90, 210),
-        new Unit(10, 'player', 90, 390)
+        new Unit(1, 'player', 415, 170),
+        new Unit(2, 'player', 440, 290),
+        new Unit(3, 'player', 440, 430),
+        new Unit(4, 'player', 415, 550),
+        new Unit(5, 'player', 290, 155),
+        new Unit(6, 'player', 290, 290),
+        new Unit(7, 'player', 290, 430),
+        new Unit(8, 'player', 290, 565),
+        new Unit(9, 'player', 145, 250),
+        new Unit(10, 'player', 145, 470)
       ];
 
-      // Assign roles & bots for player side
       this.playerUnits.forEach((u, i) => {
-        u.isBot = (i !== 1); // Unit 2 is human player
+        u.isBot = (i !== 1);
         u.difficulty = this.difficulty;
-        if (i < 4) {
+        if (i === 9) {
+          u.role = 'medic';
+        } else if (i < 4) {
           u.role = 'vanguard';
         } else if (i < 8) {
           u.role = 'guardian';
-          u.maxHp = 4;
-          u.hp = 4;
+          u.maxHp = 130;
+          u.hp = 130;
         } else {
           u.role = 'sniper';
         }
       });
 
-      // Enemy Squad (10 units)
       this.enemyUnits = [
-        // 4 Frontline Vanguards
-        new Unit(11, 'enemy', 510, 160),
-        new Unit(12, 'enemy', 490, 240),
-        new Unit(13, 'enemy', 490, 360),
-        new Unit(14, 'enemy', 510, 440),
-        // 4 Defenders (Guardians: 4 HP)
-        new Unit(15, 'enemy', 600, 140),
-        new Unit(16, 'enemy', 600, 240),
-        new Unit(17, 'enemy', 600, 360),
-        new Unit(18, 'enemy', 600, 460),
-        // 2 Snipers (Base wall defence)
-        new Unit(19, 'enemy', 710, 210),
-        new Unit(20, 'enemy', 710, 390)
+        new Unit(11, 'enemy', 865, 170),
+        new Unit(12, 'enemy', 840, 290),
+        new Unit(13, 'enemy', 840, 430),
+        new Unit(14, 'enemy', 865, 550),
+        new Unit(15, 'enemy', 990, 155),
+        new Unit(16, 'enemy', 990, 290),
+        new Unit(17, 'enemy', 990, 430),
+        new Unit(18, 'enemy', 990, 565),
+        new Unit(19, 'enemy', 1135, 250),
+        new Unit(20, 'enemy', 1135, 470)
       ];
 
       this.enemyUnits.forEach((u, i) => {
         u.isBot = true;
         u.difficulty = this.difficulty;
-        if (i < 4) {
+        if (i === 9) {
+          u.role = 'medic';
+        } else if (i < 4) {
           u.role = 'vanguard';
         } else if (i < 8) {
           u.role = 'guardian';
-          u.maxHp = 4;
-          u.hp = 4;
+          u.maxHp = 130;
+          u.hp = 130;
         } else {
           u.role = 'sniper';
         }
@@ -1213,30 +1255,28 @@ export class Game {
       this.mortarSnowballs = [];
       if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
       if (this.trenchHUDEl) this.trenchHUDEl.classList.add('hidden');
-      // Horde: player squad only; enemies spawn dynamically via HordeDirector
       this.hordeDirector.reset();
       this.nextUnitId = 10;
       this.playerUnits = [
-        new Unit(1, 'player', 90, 190),
-        new Unit(2, 'player', 90, 300),
-        new Unit(3, 'player', 90, 410)
+        new Unit(1, 'player', 155, 210),
+        new Unit(2, 'player', 155, 360),
+        new Unit(3, 'player', 155, 510)
       ];
       this.playerUnits[0].isBot = true;
       this.playerUnits[0].difficulty = this.difficulty;
       this.playerUnits[1].isBot = false;
       this.playerUnits[2].isBot = true;
+      this.playerUnits[2].role = 'medic';
       this.playerUnits[2].difficulty = this.difficulty;
       this.enemyUnits = [];
 
-      // Show horde HUD
       if (this.hordeHUDEl) this.hordeHUDEl.classList.remove('hidden');
     } else if (this.mode === 'duel') {
       this.snowBarriers = [];
       this.barbwires = [];
       this.machineGunNests = [];
-      // 1 vs 1 Duel
-      this.playerUnits = [new Unit(1, 'player', 120, 300)];
-      this.enemyUnits  = [new Unit(2, 'enemy', 680, 300)];
+      this.playerUnits = [new Unit(1, 'player', 165, 360)];
+      this.enemyUnits  = [new Unit(2, 'enemy', 1115, 360)];
 
       this.playerUnits[0].isBot = false;
       this.enemyUnits[0].isBot = !(this.network.isConnected);
@@ -1245,58 +1285,62 @@ export class Game {
       if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
       if (this.trenchHUDEl) this.trenchHUDEl.classList.add('hidden');
     } else {
-      // === CLASSIC SNOWCRAFT + TRENCH ON EACH SIDE + 5-SECOND REINFORCEMENTS ===
+      // === CLASSIC SNOWCRAFT + TRENCHES + COMBAT MEDIC (1280x720) ===
       this.playerCannon = null;
       this.enemyCannon = null;
       this.mortarSnowballs = [];
       this.barbwires = [];
       this.machineGunNests = [];
       this.fallenUnits = [];
-      this.spawnTimer = 5.0;
+      this.spawnTimer = 8.0;
 
-      // Parapets / Snow Barriers along the trenches on both sides:
-      // Red Trench at x: 95-195, front snow parapet at x = 184
-      // Green Trench at x: 605-705, front snow parapet at x = 596
+      // Parapets / Snow Barriers along trenches with >= 68px gaps (1.5x+ unit hitbox width!)
       this.snowBarriers = [
-        // Left Red trench parapet segments
-        new SnowBarrier(1, 'player', 184, 80, 20, 85, 6),
-        new SnowBarrier(2, 'player', 184, 195, 20, 110, 6),
-        new SnowBarrier(3, 'player', 184, 335, 20, 85, 6),
-        new SnowBarrier(4, 'player', 184, 450, 20, 80, 6),
+        new SnowBarrier(1, 'player', 222, 82, 20, 96, 6),
+        new SnowBarrier(2, 'player', 222, 248, 20, 108, 6),
+        new SnowBarrier(3, 'player', 222, 426, 20, 96, 6),
+        new SnowBarrier(4, 'player', 222, 590, 20, 72, 6),
 
-        // Right Green trench parapet segments
-        new SnowBarrier(5, 'enemy', 596, 80, 20, 85, 6),
-        new SnowBarrier(6, 'enemy', 596, 195, 20, 110, 6),
-        new SnowBarrier(7, 'enemy', 596, 335, 20, 85, 6),
-        new SnowBarrier(8, 'enemy', 596, 450, 20, 80, 6)
+        new SnowBarrier(5, 'enemy', 1038, 82, 20, 96, 6),
+        new SnowBarrier(6, 'enemy', 1038, 248, 20, 108, 6),
+        new SnowBarrier(7, 'enemy', 1038, 426, 20, 96, 6),
+        new SnowBarrier(8, 'enemy', 1038, 590, 20, 72, 6)
       ];
 
-      // Starting classic 3v3 Snowcraft boys inside the trenches:
+      // 4v4 Squads inside the trenches: 1 Human + 2 Fighters + 1 Combat Medic per team!
       this.playerUnits = [
-        new Unit(1, 'player', 135, 180),
-        new Unit(2, 'player', 135, 300),
-        new Unit(3, 'player', 135, 420)
+        new Unit(1, 'player', 165, 165),
+        new Unit(2, 'player', 165, 295),
+        new Unit(3, 'player', 165, 425),
+        new Unit(4, 'player', 165, 545)
       ];
       this.enemyUnits = [
-        new Unit(4, 'enemy', 665, 180),
-        new Unit(5, 'enemy', 665, 300),
-        new Unit(6, 'enemy', 665, 420)
+        new Unit(5, 'enemy', 1115, 165),
+        new Unit(6, 'enemy', 1115, 295),
+        new Unit(7, 'enemy', 1115, 425),
+        new Unit(8, 'enemy', 1115, 545)
       ];
 
-      // Player controls unit 2; units 1 & 3 are friendly tactical bots
+      // Red Squad: Unit 2 human player; Unit 4 is Combat Medic!
       this.playerUnits[0].isBot = true;
       this.playerUnits[0].difficulty = this.difficulty;
       this.playerUnits[1].isBot = false;
       this.playerUnits[2].isBot = true;
       this.playerUnits[2].difficulty = this.difficulty;
+      this.playerUnits[3].isBot = true;
+      this.playerUnits[3].role = 'medic';
+      this.playerUnits[3].difficulty = this.difficulty;
 
-      // Enemy side: unit 5 is human guest (if connected) or bot; units 4 & 6 are enemy tactical bots
+      // Green Squad: Unit 6 human guest (if connected) or bot; Unit 8 is Combat Medic!
       this.enemyUnits[0].isBot = true;
       this.enemyUnits[0].difficulty = this.difficulty;
       this.enemyUnits[1].isBot = !(this.network.isConnected);
       this.enemyUnits[1].difficulty = this.difficulty;
       this.enemyUnits[2].isBot = true;
       this.enemyUnits[2].difficulty = this.difficulty;
+      this.enemyUnits[3].isBot = true;
+      this.enemyUnits[3].role = 'medic';
+      this.enemyUnits[3].difficulty = this.difficulty;
 
       if (this.hordeHUDEl) this.hordeHUDEl.classList.add('hidden');
       if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
@@ -1363,6 +1407,12 @@ export class Game {
     powerup: PowerUpType | null = null,
     isHighArc: boolean = false
   ): void {
+    // Combat Medic throws hot thermoses / tea cups (+30 HP heal to allies; RMB deploys warming campfire!)
+    if (shooter.role === 'medic') {
+      this.throwMedicThermos(shooter, targetX, targetY, isHighArc);
+      return;
+    }
+
     if (powerup === 'mega_snowball') {
       this.fireSnowball(shooter, targetX, targetY, power, true, isHighArc);
       this.sound.playMegaWhoosh();
@@ -1376,6 +1426,29 @@ export class Game {
       if (isHighArc) this.sound.playMegaWhoosh();
       else this.sound.playWhoosh();
     }
+  }
+
+  /**
+   * Medic throws a steaming hot thermos / tea cup that restores +30 HP and ends crawling/stun
+   */
+  public throwMedicThermos(
+    medic: Unit,
+    targetX: number,
+    targetY: number,
+    deployCampfire: boolean = false
+  ): void {
+    const th = new ThermosProjectile(
+      this.nextThermosId++,
+      medic.x,
+      medic.y,
+      targetX,
+      targetY,
+      medic.id,
+      medic.team,
+      deployCampfire
+    );
+    this.thermoses.push(th);
+    this.sound.playWhoosh();
   }
 
   public fireSnowball(
@@ -1417,10 +1490,11 @@ export class Game {
 
     // Apply archetype stat modifiers
     if (role === 'guardian') {
-      bot.maxHp = 4;
-      bot.hp = 4;
+      bot.maxHp = 130;
+      bot.hp = 130;
     } else if (role === 'rusher') {
-      bot.speed = 168; // 20% faster
+      bot.baseSpeed = 178;
+      bot.speed = 178;
     }
 
     // Speech bark on spawn
@@ -1465,10 +1539,11 @@ export class Game {
     bot.role = role;
 
     if (role === 'guardian') {
-      bot.maxHp = 4;
-      bot.hp = 4;
+      bot.maxHp = 130;
+      bot.hp = 130;
     } else if (role === 'rusher') {
-      bot.speed = 168;
+      bot.baseSpeed = 178;
+      bot.speed = 178;
     }
 
     // Direct newly arrived reinforcements forward toward the active frontline clash
@@ -1722,29 +1797,119 @@ export class Game {
 
       const iceBounds = this.currentMap.hasIce ? this.currentMap.iceBounds : undefined;
 
-      // 3. Update Units
+      // 3. Update Units + Snow Drifts + Catapults + Christmas Tree Trunk Collision
       const updateUnitWithFootsteps = (u: Unit, isPlayerSide: boolean): void => {
         const prevX = u.x;
         const prevY = u.y;
-        u.inTrenchBed = isPlayerSide ? (u.x >= 90 && u.x <= 195) : (u.x >= 605 && u.x <= 710);
+        u.inTrenchBed = isPlayerSide ? (u.x >= 108 && u.x <= 228) : (u.x >= this.width - 228 && u.x <= this.width - 108);
+
+        // Deep Snow Drifts check (reduces speed + 5% trip or lost-boot chance while running!)
+        u.inSnowDrift = u.flightZ <= 0 && this.snowDrifts.some(d => {
+          const dx = (u.x - d.x) / d.rx;
+          const dy = (u.y - d.y) / d.ry;
+          return dx * dx + dy * dy <= 1;
+        });
+
+        if (u.inSnowDrift && u.canAct && u.flightZ <= 0 && !u.isCrawling) {
+          const movingFast = Math.hypot(u.vx, u.vy) > 18;
+          if (movingFast) {
+            u.driftCheckTimer += dt;
+            if (u.driftCheckTimer >= 0.45) {
+              u.driftCheckTimer = 0;
+              if (Math.random() < 0.05) {
+                // 5% chance to trip (1.2s stun + comic fall) OR lose a boot (hops at half speed!)
+                if (u.bootsCount >= 2 && Math.random() < 0.5) {
+                  if (u.loseBoot()) {
+                    this.droppedBoots.push({
+                      id: this.nextBootId++,
+                      x: u.x - u.facing * 8,
+                      y: u.y + 8,
+                      team: u.team,
+                      collected: false
+                    });
+                    this.assets.spawnSnowPuff(u.x, u.y + 10, 6, false);
+                    this.sound.playCrumble();
+                  }
+                } else {
+                  u.trip(1.2);
+                  this.assets.spawnSnowPuff(u.x, u.y + 6, 8, false);
+                  this.sound.playStun();
+                }
+              }
+            }
+          }
+        } else {
+          u.driftCheckTimer = 0;
+        }
+
         if (this.mode === 'trench_warfare') {
           u.isManningGun = isPlayerSide
             ? this.machineGunNests.some(n => n.mannedBy === u || (n.isPlayerControlled && u === this.input.selectedUnit && Math.hypot(u.x - n.x, u.y - n.y) < 38))
             : this.machineGunNests.some(n => n.mannedBy === u);
           const inWire = this.barbwires.some(w => w.containsUnit(u.x, u.y, u.radius));
-          let spd = u.role === 'raider' ? 165 : 140;
-          if (u.bootsCount === 1) spd *= 0.75;
-          else if (u.bootsCount === 0) spd *= 0.58;
-          u.speed = inWire ? Math.min(spd, 70) : spd;
+          if (inWire) u.speed = Math.min(u.effectiveSpeed, 70);
         }
+
         u.update(dt, this.obstacles, this.width, this.height, iceBounds);
-        for (const b of this.snowBarriers) {
-          const res = b.resolveUnitCollision(u.x, u.y, u.radius);
-          u.x = res.x;
-          u.y = res.y;
+
+        // Catapult landing snow mound splash!
+        if (u.justLandedCatapult) {
+          this.assets.spawnSnowPuff(u.x, u.y, 14, true);
+          this.sound.playCrumble();
         }
-        // Leave subtle footsteps in the snow outside wooden trenches and ice
-        if (u.isAlive && !u.inTrenchBed && !u.onIce) {
+
+        if (u.flightZ <= 0) {
+          for (const b of this.snowBarriers) {
+            const res = b.resolveUnitCollision(u.x, u.y, u.radius);
+            u.x = res.x;
+            u.y = res.y;
+          }
+
+          // Center Christmas Tree trunk soft circular collision
+          const ctDx = u.x - this.christmasTree.x;
+          const ctDy = u.y - this.christmasTree.y;
+          const ctDist = Math.hypot(ctDx, ctDy);
+          const minDist = this.christmasTree.radius * 0.72 + u.radius;
+          if (ctDist < minDist && ctDist > 0.01) {
+            u.x = this.christmasTree.x + (ctDx / ctDist) * minDist;
+            u.y = this.christmasTree.y + (ctDy / ctDist) * minDist;
+          }
+
+          // Collectible Dropped Boot pickup (restores hopping unit back to full speed!)
+          if (u.isAlive && u.bootsCount < 2) {
+            for (const boot of this.droppedBoots) {
+              if (!boot.collected && Math.hypot(u.x - boot.x, u.y - boot.y) < 30) {
+                boot.collected = true;
+                u.pickupBoot();
+                this.sound.playPowerUp();
+                this.assets.spawnSnowPuff(boot.x, boot.y, 6, false);
+                break;
+              }
+            }
+          }
+
+          // Stepping onto a ready Wooden Snow Catapult launches fighter across the battlefield!
+          if (u.isAlive && u.canAct && u.catapultCooldown <= 0) {
+            for (const cat of this.catapults) {
+              if (cat.cooldown <= 0 && Math.hypot(u.x - cat.x, u.y - cat.y) < 28) {
+                const jx = (Math.random() - 0.5) * 90;
+                const jy = (Math.random() - 0.5) * 90;
+                u.launchViaCatapult(
+                  Math.max(120, Math.min(this.width - 120, cat.targetX + jx)),
+                  Math.max(90, Math.min(this.height - 90, cat.targetY + jy))
+                );
+                cat.cooldown = 4.0;
+                cat.armAngle = 1.15;
+                this.sound.playMegaWhoosh();
+                this.assets.spawnSnowPuff(cat.x, cat.y, 10, true);
+                break;
+              }
+            }
+          }
+        }
+
+        // Leave subtle footsteps in the snow outside wooden trenches, ice, and flight
+        if (u.isAlive && !u.inTrenchBed && !u.onIce && u.flightZ <= 0) {
           const moved = Math.hypot(u.x - prevX, u.y - prevY);
           if (moved > 0.2) {
             u.stepDistAccum += moved;
@@ -1760,6 +1925,76 @@ export class Game {
       for (const u of this.playerUnits) updateUnitWithFootsteps(u, true);
       for (const u of this.enemyUnits) updateUnitWithFootsteps(u, false);
 
+      // Clean up collected boots & animate catapult spring cooldowns
+      this.droppedBoots = this.droppedBoots.filter(b => !b.collected);
+      for (const cat of this.catapults) {
+        if (cat.cooldown > 0) cat.cooldown = Math.max(0, cat.cooldown - dt);
+        if (cat.armAngle > 0) cat.armAngle = Math.max(0, cat.armAngle - dt * 3.2);
+      }
+
+      // 3b. Update Medic Hot Thermos Projectiles & Warming Campfires
+      for (const th of this.thermoses) {
+        if (th.dead) continue;
+        const landed = th.update(dt);
+        if (landed) {
+          const allies = th.ownerTeam === 'player' ? this.playerUnits : this.enemyUnits;
+          let healedAny = false;
+          for (const ally of allies) {
+            if (!ally.isAlive) continue;
+            if (Math.hypot(ally.x - th.cx, ally.y - th.groundY) <= th.healRadius + ally.radius) {
+              const gained = ally.heal(th.healAmount);
+              if (gained > 0 || !ally.isCrawling) {
+                healedAny = true;
+                this.assets.spawnHealBurst(ally.x, ally.y);
+              }
+            }
+          }
+          // If thrown directly near an enemy (manual medic throw), slight warm splash!
+          if (!healedAny) {
+            const enemies = th.ownerTeam === 'player' ? this.enemyUnits : this.playerUnits;
+            for (const en of enemies) {
+              if (en.isAlive && Math.hypot(en.x - th.cx, en.y - th.groundY) <= 36) {
+                const res = en.takeHit(12);
+                if (th.ownerTeam === this.getLocalTeam()) this.matchHits++;
+                if (res.knockedOut) this.handleUnitKnockout(en, 0, 0);
+                break;
+              }
+            }
+          }
+          if (th.deployCampfireOnLand) {
+            // Keep max 2 campfires per team
+            const teamFires = this.campfires.filter(c => c.team === th.ownerTeam);
+            if (teamFires.length >= 2) {
+              const oldest = teamFires[0];
+              this.campfires = this.campfires.filter(c => c !== oldest);
+            }
+            this.campfires.push({
+              id: this.nextCampfireId++,
+              x: th.cx,
+              y: th.groundY,
+              team: th.ownerTeam,
+              life: 12.0,
+              maxLife: 12.0,
+              radius: 78
+            });
+          }
+          this.assets.spawnHealBurst(th.cx, th.groundY);
+          this.sound.playPowerUp();
+        }
+      }
+      this.thermoses = this.thermoses.filter(th => !th.dead);
+
+      for (const fire of this.campfires) {
+        fire.life -= dt;
+        const allies = fire.team === 'player' ? this.playerUnits : this.enemyUnits;
+        for (const ally of allies) {
+          if (ally.isAlive && ally.hp < ally.maxHp && Math.hypot(ally.x - fire.x, ally.y - fire.y) <= fire.radius) {
+            ally.heal(7.5 * dt);
+          }
+        }
+      }
+      this.campfires = this.campfires.filter(f => f.life > 0);
+
       // 4. Power-Up Spawning & Collection
       this.powerupSpawnTimer -= dt;
       const uncollectedPUs = this.powerups.filter(p => !p.collected);
@@ -1767,8 +2002,8 @@ export class Game {
         this.powerupSpawnTimer = 13 + Math.random() * 8;
         const types: PowerUpType[] = ['mega_snowball', 'tri_shot', 'snow_shield'];
         const pType = types[Math.floor(Math.random() * types.length)];
-        const puX = 220 + Math.random() * 360;
-        const puY = 150 + Math.random() * 300;
+        const puX = 330 + Math.random() * 620;
+        const puY = 120 + Math.random() * 480;
         this.powerups.push(new PowerUp(this.nextPowerUpId++, pType, puX, puY));
       }
 
@@ -1788,8 +2023,7 @@ export class Game {
       // Clean up collected power-ups after delay
       this.powerups = this.powerups.filter(p => !p.collected);
 
-      // 5. Update Tactical Bot AI with Power-ups and Wind Compensation!
-      // A) Enemy Bots (attacking player squad)
+      // 5. Update Tactical Bot AI with Power-ups, Wind Compensation, and Medic Healing!
       const enemyBots = this.enemyUnits.filter(u => u.isBot);
       this.botAI.update(
         dt,
@@ -1800,15 +2034,19 @@ export class Game {
         this.width,
         this.height,
         (shooter, tx, ty, power) => {
-          this.executeThrow(shooter, tx, ty, power, shooter.activePowerup);
+          this.executeThrow(shooter, tx, ty, power, shooter.activePowerup, power > 0.72);
         },
         this.powerups,
         this.currentMap.windSpeed,
         this.snowBarriers,
-        this.machineGunNests
+        this.machineGunNests,
+        this.enemyUnits,
+        (medic, tx, ty, deployCampfire) => {
+          this.throwMedicThermos(medic, tx, ty, deployCampfire);
+        }
       );
 
-      // B) Friendly Bots (in Team mode, attacking enemy squad)
+      // B) Friendly Bots (including friendly Medic)
       const friendlyBots = this.playerUnits.filter(u => u.isBot);
       if (friendlyBots.length > 0) {
         this.botAI.update(
@@ -1820,12 +2058,16 @@ export class Game {
           this.width,
           this.height,
           (shooter, tx, ty, power) => {
-            this.executeThrow(shooter, tx, ty, power, shooter.activePowerup);
+            this.executeThrow(shooter, tx, ty, power, shooter.activePowerup, power > 0.72);
           },
           this.powerups,
           this.currentMap.windSpeed,
           this.snowBarriers,
-          this.machineGunNests
+          this.machineGunNests,
+          this.playerUnits,
+          (medic, tx, ty, deployCampfire) => {
+            this.throwMedicThermos(medic, tx, ty, deployCampfire);
+          }
         );
       }
 
@@ -1837,12 +2079,13 @@ export class Game {
           if (!eu.isAlive || eu === directUnit) continue;
           const d = Math.hypot(eu.x - sb.cx, eu.y - sb.groundY);
           if (d <= sb.splashRadius + eu.radius) {
-            const splashRes = eu.takeHit(1);
             const dx = eu.x - sb.cx;
             const dy = eu.y - sb.groundY;
             const dist = Math.hypot(dx, dy) || 1;
-            const impVx = (dx / dist) * 120;
-            const impVy = (dy / dist) * 120;
+            const impVx = (dx / dist) * 160;
+            const impVy = (dy / dist) * 160;
+            const splashRes = eu.takeHit(18, impVx, impVy);
+            if (sb.ownerTeam === this.getLocalTeam()) this.matchHits++;
             if (splashRes.lostHat) this.assets.spawnFlyingHat(eu.x, eu.y, eu.team, impVx, impVy, eu.role as any);
             if (splashRes.lostBootSide) this.assets.spawnFlyingBoot(eu.x, eu.y, eu.team, splashRes.lostBootSide, impVx, impVy);
             if (splashRes.knockedOut) {
@@ -1856,12 +2099,21 @@ export class Game {
         if (sb.dead) continue;
         sb.update(dt, this.currentMap.windSpeed);
         if (sb.dead) {
-          // Snowball landed on snow terrain -> soft white splash + 4-6 powdery particles (+ splash if RMB charged)
-          this.assets.spawnSnowPuff(sb.cx, sb.groundY, sb.isHighArc ? 8 : 5, sb.isMega || sb.isHighArc);
+          this.assets.spawnSnowPuff(sb.cx, sb.groundY, sb.isHighArc ? 12 : 5, sb.isMega || sb.isHighArc);
           if (sb.isHighArc || sb.isMega) {
             applyHighArcSplash(sb);
           }
           continue;
+        }
+
+        // Center Christmas Tree collision (blocks flat shots; high-arc RMB shots lob over!)
+        if (!(sb.isHighArc && sb.cz > 50)) {
+          if (Math.hypot(sb.cx - this.christmasTree.x, sb.groundY - this.christmasTree.y) < this.christmasTree.radius * 0.72 + sb.radius) {
+            sb.dead = true;
+            this.sound.playCrumble();
+            this.assets.spawnSnowPuff(sb.cx, sb.groundY, 8, false);
+            continue;
+          }
         }
 
         // Check Obstacle Collisions (High-arc RMB shots fly over intermediate low igloos/walls while high!)
@@ -1870,10 +2122,10 @@ export class Game {
           if (sb.isHighArc && sb.cz > 42 && !(obs instanceof PineTree)) continue;
           if (obs.checkSnowballHit(sb.cx, sb.groundY, sb.radius)) {
             sb.dead = true;
-            obs.hit(sb.damage);
+            obs.hit(sb.obstacleDamage);
             if (sb.isMega || sb.isHighArc) {
               this.sound.playMegaHit();
-              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 10, true);
+              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 12, true);
               applyHighArcSplash(sb);
             } else {
               this.sound.playCrumble();
@@ -1885,13 +2137,12 @@ export class Game {
 
         if (sb.dead) continue;
 
-        // Check Unit Hits
+        // Check Unit Hits (LMB: 15 HP flat no knockback; RMB: up to 45 HP + strong knockback + snow-burst!)
         const allUnits = [...this.playerUnits, ...this.enemyUnits];
         for (const u of allUnits) {
           if (sb.checkUnitHit(u)) {
-            // Trench bed cover protection (flat trajectory snowballs absorbed by parapet berm)
             if (this.mode === 'trench_warfare' && u.inTrenchBed) {
-              const shooterInSameTrench = Math.abs(sb.sx - u.x) < 110;
+              const shooterInSameTrench = Math.abs(sb.sx - u.x) < 120;
               const isExposed = u.isManningGun || u.state === UnitState.Charging || shooterInSameTrench || sb.cz > 55 || sb.isMega;
               if (!isExposed) {
                 sb.dead = true;
@@ -1901,7 +2152,9 @@ export class Game {
               }
             }
 
-            const hitRes = u.takeHit(sb.damage);
+            sb.dead = true;
+            const kb = sb.getKnockbackVector();
+            const hitRes = u.takeHit(sb.damage, kb.vx, kb.vy);
             if (sb.ownerTeam === this.getLocalTeam()) {
               this.matchHits++;
             }
@@ -1910,7 +2163,7 @@ export class Game {
 
             if (sb.isMega || sb.isHighArc) {
               this.sound.playMegaHit();
-              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 10, true);
+              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 14, true);
               applyHighArcSplash(sb, u);
             } else {
               this.sound.playHit();
@@ -1921,7 +2174,6 @@ export class Game {
               this.sound.playStun();
             }
 
-            // Comedic Gear Fly-off Pseudo-Physics (Hat, Boots, Snowman Twig/Mitten Arm)
             if (hitRes.lostHat) {
               this.assets.spawnFlyingHat(u.x, u.y, u.team, hitVx, hitVy, u.role as any);
             }
@@ -1932,7 +2184,6 @@ export class Game {
               this.assets.spawnFlyingArm(u.x, u.y, u.team, hitRes.lostArmSide, hitVx, hitVy);
             }
 
-            // Knocked Out: Hat and Boots pop off and fly through the air!
             if (hitRes.knockedOut) {
               this.handleUnitKnockout(u, hitVx, hitVy);
             }
@@ -1942,17 +2193,16 @@ export class Game {
         }
 
         // Check Snowball Hits on Segmented Snow Barriers
-        // Outgoing friendly fire ignores team's own barriers completely; high-arc RMB shots fly over!
         if (!sb.dead && this.snowBarriers.length > 0) {
           for (const barrier of this.snowBarriers) {
             if (barrier.team === sb.ownerTeam) continue;
             if (sb.isHighArc && sb.cz > 42) continue;
             if (barrier.checkSnowballHit(sb.cx, sb.groundY, sb.cz, sb.radius)) {
               sb.dead = true;
-              barrier.hit(sb.damage);
+              barrier.hit(sb.obstacleDamage);
               if (sb.isMega || sb.isHighArc) {
                 this.sound.playMegaHit();
-                this.assets.spawnSnowPuff(sb.cx, sb.groundY, 10, true);
+                this.assets.spawnSnowPuff(sb.cx, sb.groundY, 12, true);
                 applyHighArcSplash(sb);
               } else {
                 this.sound.playCrumble();
@@ -2146,43 +2396,42 @@ export class Game {
         }
       }
 
-      // 6e. Classic Snowcraft + Trenches Continuous 5-Second Spawning (1 boy per team every 5s)
+      // 6e. Classic Snowcraft + Trenches Reinforcements (only while BOTH teams still have living units!)
       if (this.mode === 'solo' || this.mode === 'team') {
-        this.spawnTimer -= dt;
-        if (this.spawnTimer <= 0) {
-          this.spawnTimer = 5.0;
+        const livingPlayers = this.playerUnits.filter(u => u.isAlive).length;
+        const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
 
-          const maxLivingPerTeam = 12;
-          const livingPlayers = this.playerUnits.filter(u => u.isAlive).length;
-          const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
+        // Only tick reinforcement timer if both teams are still alive (if one team is wiped out, match ends cleanly!)
+        if (livingPlayers > 0 && livingEnemies > 0) {
+          this.spawnTimer -= dt;
+          if (this.spawnTimer <= 0) {
+            this.spawnTimer = 8.0;
+            const maxLivingPerTeam = 6;
 
-          // Spawn 1 Red Boy if under cap
-          if (livingPlayers < maxLivingPerTeam) {
-            const spawnY = 110 + Math.random() * 380;
-            const uRed = new Unit(this.nextUnitId++, 'player', 65, spawnY);
-            uRed.isBot = true;
-            uRed.difficulty = this.difficulty;
-            const targetX = 115 + Math.random() * 50;
-            const targetY = 110 + Math.random() * 380;
-            uRed.moveTo(targetX, targetY);
-            this.playerUnits.push(uRed);
-            this.assets.spawnSnowPuff(uRed.x, uRed.y, 18, false);
+            if (livingPlayers < maxLivingPerTeam) {
+              const spawnY = 120 + Math.random() * 480;
+              const uRed = new Unit(this.nextUnitId++, 'player', 72, spawnY);
+              uRed.isBot = true;
+              uRed.difficulty = this.difficulty;
+              if (!this.playerUnits.some(u => u.isAlive && u.role === 'medic')) uRed.role = 'medic';
+              uRed.moveTo(140 + Math.random() * 60, 120 + Math.random() * 480);
+              this.playerUnits.push(uRed);
+              this.assets.spawnSnowPuff(uRed.x, uRed.y, 12, false);
+            }
+
+            if (livingEnemies < maxLivingPerTeam) {
+              const spawnY = 120 + Math.random() * 480;
+              const uGreen = new Unit(this.nextUnitId++, 'enemy', this.width - 72, spawnY);
+              uGreen.isBot = true;
+              uGreen.difficulty = this.difficulty;
+              if (!this.enemyUnits.some(u => u.isAlive && u.role === 'medic')) uGreen.role = 'medic';
+              uGreen.moveTo(this.width - 200 + Math.random() * 60, 120 + Math.random() * 480);
+              this.enemyUnits.push(uGreen);
+              this.assets.spawnSnowPuff(uGreen.x, uGreen.y, 12, false);
+            }
+
+            this.sound.playWhoosh();
           }
-
-          // Spawn 1 Green Boy if under cap
-          if (livingEnemies < maxLivingPerTeam) {
-            const spawnY = 110 + Math.random() * 380;
-            const uGreen = new Unit(this.nextUnitId++, 'enemy', 735, spawnY);
-            uGreen.isBot = true;
-            uGreen.difficulty = this.difficulty;
-            const targetX = 635 + Math.random() * 50;
-            const targetY = 110 + Math.random() * 380;
-            uGreen.moveTo(targetX, targetY);
-            this.enemyUnits.push(uGreen);
-            this.assets.spawnSnowPuff(uGreen.x, uGreen.y, 18, false);
-          }
-
-          this.sound.playWhoosh();
         }
 
         // Update fallen unit corpse timers
@@ -2228,7 +2477,7 @@ export class Game {
             const impVx = (dx / dNorm) * 190;
             const impVy = (dy / dNorm) * 190;
 
-            const hitRes = u.takeHit(3);
+            const hitRes = u.takeHit(50, impVx, impVy);
             this.sound.playMegaHit();
             this.assets.spawnSnowPuff(u.x, u.y, 10, true);
             if (hitRes.lostHat) this.assets.spawnFlyingHat(u.x, u.y, u.team, impVx, impVy, u.role as any);
@@ -2337,7 +2586,13 @@ export class Game {
         difficulty: u.difficulty,
         role: u.role,
         activePowerup: u.activePowerup,
-        speechText: u.speechText
+        speechText: u.speechText,
+        hasHat: u.hasHat,
+        bootsCount: u.bootsCount,
+        isCrawling: u.isCrawling,
+        isTripped: u.isTripped,
+        flightZ: Math.round(u.flightZ),
+        flightAngle: Math.round(u.flightAngle * 100) / 100
       })),
       snowballs: this.snowballs.map(sb => ({
         id: sb.id,
@@ -2391,7 +2646,27 @@ export class Game {
       placementTimer: Math.round(this.placementTimer * 10) / 10,
       hostReady: this.hostReady,
       guestReady: this.guestReady,
-      avalanche: this.avalanche.toSyncData()
+      avalanche: this.avalanche.toSyncData(),
+      droppedBoots: this.droppedBoots.map(b => ({ ...b })),
+      thermoses: this.thermoses.map(th => ({
+        id: th.id,
+        cx: Math.round(th.cx * 10) / 10,
+        cy: Math.round(th.cy * 10) / 10,
+        cz: Math.round(th.cz * 10) / 10,
+        groundY: Math.round(th.groundY * 10) / 10,
+        ownerTeam: th.ownerTeam,
+        dead: th.dead
+      })),
+      campfires: this.campfires.map(c => ({
+        ...c,
+        life: Math.round(c.life * 10) / 10
+      })),
+      catapults: this.catapults.map(c => ({
+        ...c,
+        cooldown: Math.round(c.cooldown * 10) / 10,
+        armAngle: Math.round(c.armAngle * 100) / 100
+      })),
+      snowDrifts: this.snowDrifts.map(d => ({ ...d }))
     };
 
     this.network.send({
@@ -2466,19 +2741,32 @@ export class Game {
       return;
     }
 
-    if (this.mode === 'solo' || this.mode === 'team') {
-      // Endless Snowcraft Trench Battle: 1 unit spawns for each team every 5s!
-      return;
-    }
-
     if (enemiesAlive === 0 && !this.isGameOver) {
       this.isGameOver = true;
+      this.snowballs = [];
+      this.thermoses = [];
       this.sound.playVictory();
-      this.showStatusBanner(true, 'VICTORY!', 'All enemy snow-fighters have been knocked out!');
+      this.showStatusBanner(
+        true,
+        'Червоні Перемогли!',
+        'Усі бійці команди Зелених переможені!'
+      );
+      if (this.network.isConnected && this.network.isHost) {
+        this.broadcastStateSync();
+      }
     } else if (playersAlive === 0 && !this.isGameOver) {
       this.isGameOver = true;
+      this.snowballs = [];
+      this.thermoses = [];
       this.sound.playDefeat();
-      this.showStatusBanner(false, 'DEFEAT!', 'Your entire squad has been knocked out.');
+      this.showStatusBanner(
+        false,
+        'Зелені Перемогли!',
+        'Усі бійці команди Червоних переможені!'
+      );
+      if (this.network.isConnected && this.network.isHost) {
+        this.broadcastStateSync();
+      }
     }
   }
 
@@ -2637,7 +2925,10 @@ export class Game {
       this.assets.drawFrozenStreamAndMounds(ctx, this.width, this.height);
     }
 
-    // 1c. Subtle Snow Impact Splashes & Dual-Footstep Trails
+    // 1c. Deep Snow Drifts (slow + trip/boot hazard), Impact Splashes & Footsteps
+    for (const drift of this.snowDrifts) {
+      this.assets.drawSnowDrift(ctx, drift);
+    }
     this.assets.drawSnowSplashes(ctx);
     this.assets.drawFootsteps(ctx);
 
@@ -2670,7 +2961,18 @@ export class Game {
       }
     }
 
-    // 3. Obstacles (Snowbanks, Stone Walls, Boulders, Pine Trees)
+    // 2c. Wooden Snow Catapults, Medic Warming Campfires & Collectible Dropped Boots
+    for (const cat of this.catapults) {
+      this.assets.drawSnowCatapult(ctx, cat);
+    }
+    for (const fire of this.campfires) {
+      this.assets.drawCampfire(ctx, fire);
+    }
+    for (const boot of this.droppedBoots) {
+      this.assets.drawDroppedBoot(ctx, boot);
+    }
+
+    // 3. Obstacles (Snowbanks, Stone Walls, Boulders, Pine Trees) + Center Animated Christmas Tree
     for (const obs of this.obstacles) {
       if (obs instanceof Snowbank) {
         this.assets.drawSnowbank(ctx, {
@@ -2707,6 +3009,9 @@ export class Game {
         });
       }
     }
+
+    // 3b. Center Animated Christmas Tree with Twinkling Fairy Lights!
+    this.assets.drawChristmasTree(ctx, this.christmasTree.x, this.christmasTree.y, this.christmasTree.radius);
 
     // 4. Power-Up Pickup Items
     for (const pu of this.powerups) {
@@ -2753,7 +3058,20 @@ export class Game {
       });
     }
 
-    // 5b. Heavy Mortar Artillery Shells
+    // 5b. Medic Hot Thermos Healing Projectiles
+    for (const th of this.thermoses) {
+      this.assets.drawThermosProjectile(ctx, {
+        id: th.id,
+        cx: th.cx,
+        cy: th.cy,
+        cz: th.cz,
+        groundY: th.groundY,
+        ownerTeam: th.ownerTeam,
+        dead: th.dead
+      });
+    }
+
+    // 5c. Heavy Mortar Artillery Shells
     for (const mortar of this.mortarSnowballs) {
       this.assets.drawMortarSnowball(ctx, mortar);
     }
@@ -2797,7 +3115,7 @@ export class Game {
           activePowerup: u.activePowerup,
           speechText: null,
           onIce: u.onIce,
-          archetypeRole: (u.role === 'guardian' || u.role === 'sniper' || u.role === 'rusher' || u.role === 'vanguard' || u.role === 'engineer' || u.role === 'rifleman' || u.role === 'raider') ? u.role : undefined,
+          archetypeRole: (u.role === 'guardian' || u.role === 'sniper' || u.role === 'rusher' || u.role === 'vanguard' || u.role === 'engineer' || u.role === 'rifleman' || u.role === 'raider' || u.role === 'medic') ? u.role : undefined,
           isRepairing: !!(u as any).isRepairing,
           hasHat: u.hasHat,
           bootsCount: u.bootsCount,
@@ -2805,7 +3123,11 @@ export class Game {
           hasRightArm: u.hasRightArm,
           isManningGun: u.isManningGun,
           inTrenchBed: u.inTrenchBed,
-          hpBarTimer: u.hpBarTimer
+          hpBarTimer: u.hpBarTimer,
+          isCrawling: u.isCrawling,
+          isTripped: u.isTripped,
+          flightZ: u.flightZ,
+          flightAngle: u.flightAngle
         },
         isSelected
       );

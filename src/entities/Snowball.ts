@@ -1,6 +1,7 @@
 // === SNOWBALL ENTITY ===
-// Supports instant flat LMB quick-throws and high-power, high-arc RMB charged throws
-// that bypass intermediate low covers and deal splash damage upon landing.
+// Differentiated LMB vs RMB physics:
+// - LMB (Quick Flat Throw): 15 HP, short-to-medium range, lower speed, flat arc, no knockback
+// - RMB (Charged High-Arc Lob): up to 45 HP, long range, high parabolic arc over cover, strong knockback + snow-burst
 
 import { Team } from '../types';
 import { Unit } from './Unit';
@@ -14,8 +15,12 @@ export class Snowball {
   public dead: boolean = false;
   public duration: number;
   public maxH: number;
+  public readonly ex: number;
+  public readonly ey: number;
   public readonly radius: number;
   public readonly damage: number;
+  public readonly obstacleDamage: number;
+  public readonly knockback: number;
   public readonly isHighArc: boolean;
   public readonly splashRadius: number;
   public windOffset: number = 0;
@@ -24,8 +29,8 @@ export class Snowball {
     public readonly id: number,
     public readonly sx: number,
     public readonly sy: number,
-    public readonly ex: number,
-    public readonly ey: number,
+    targetX: number,
+    targetY: number,
     public readonly ownerId: number,
     public readonly ownerTeam: Team,
     public readonly power: number = 0.5,
@@ -36,30 +41,51 @@ export class Snowball {
     this.groundY = sy;
     this.cy = sy;
     this.isHighArc = isHighArc;
-    this.radius = isMega ? 13 : isHighArc ? 9.5 : 7;
+    this.radius = isMega ? 13.5 : isHighArc ? 10 : 7;
+
+    // Clamp range according to throw type
+    const rawDx = targetX - sx;
+    const rawDy = targetY - sy;
+    const rawDist = Math.hypot(rawDx, rawDy) || 1;
+    const maxRange = isHighArc || isMega
+      ? 420 + Math.min(1, power) * 620   // Long distance (420..1040px) for RMB charged high-arc
+      : 410;                              // Short-to-medium distance for LMB flat quick-throw
+
+    const clampedDist = Math.min(rawDist, maxRange);
+    this.ex = sx + (rawDx / rawDist) * clampedDist;
+    this.ey = sy + (rawDy / rawDist) * clampedDist;
 
     if (isMega) {
-      this.damage = 2;
-      this.splashRadius = 46;
+      this.damage = 55;
+      this.obstacleDamage = 3;
+      this.knockback = 310;
+      this.splashRadius = 52;
     } else if (isHighArc) {
-      this.damage = power >= 0.45 ? 2 : 1;
-      this.splashRadius = Math.round(28 + power * 24);
+      // RMB Charged Lob: scales smoothly up to 45 HP at full 1.0s charge, with knockback & splash
+      const p = Math.max(0.25, Math.min(1.0, power));
+      this.damage = Math.round(25 + p * 20); // 30..45 HP (45 HP at full charge)
+      this.obstacleDamage = p >= 0.65 ? 2 : 1;
+      this.knockback = Math.round(150 + p * 150); // Strong knockback impulse
+      this.splashRadius = Math.round(28 + p * 24);
     } else {
-      this.damage = 1;
+      // LMB Instant Quick-Throw: 15 HP, no knockback, flat trajectory
+      this.damage = 15;
+      this.obstacleDamage = 1;
+      this.knockback = 0;
       this.splashRadius = 0;
     }
 
-    const dist = Math.hypot(ex - sx, ey - sy);
-    if (isHighArc) {
-      // High-power high-arc lob that sails over intermediate low covers
-      const speedMult = 0.85 + Math.min(0.9, power * 0.75);
-      this.duration = Math.max(0.55, (0.48 + (dist / 780) * 0.52) / speedMult);
-      this.maxH = Math.min(185, Math.max(85, dist / 2.25) * (0.78 + power * 0.35));
+    const dist = Math.hypot(this.ex - sx, this.ey - sy);
+    if (isHighArc || isMega) {
+      // High parabolic arc that clears small obstacles & snowbanks
+      const speedPxPerSec = 520 + Math.min(1, power) * 260;
+      this.duration = Math.max(0.55, dist / speedPxPerSec);
+      this.maxH = Math.min(220, Math.max(95, dist / 2.25) * (0.78 + Math.min(1, power) * 0.35));
     } else {
-      // Instant flat LMB quick-throw
-      const speedMult = 1.05 + Math.min(0.85, power * 0.6);
-      this.duration = Math.max(0.32, (0.30 + (dist / 850) * 0.42) / speedMult);
-      this.maxH = Math.min(52, dist / 6.0);
+      // LMB lower projectile velocity, flat trajectory
+      const speedPxPerSec = 430;
+      this.duration = Math.max(0.28, dist / speedPxPerSec);
+      this.maxH = Math.min(34, dist / 9.0);
     }
   }
 
@@ -83,18 +109,24 @@ export class Snowball {
     this.cy = this.groundY - this.cz;
   }
 
+  public getKnockbackVector(): { vx: number; vy: number } {
+    if (this.knockback <= 0) return { vx: 0, vy: 0 };
+    const dx = this.ex - this.sx;
+    const dy = this.ey - this.sy;
+    const len = Math.hypot(dx, dy) || 1;
+    return {
+      vx: (dx / len) * this.knockback,
+      vy: (dy / len) * this.knockback
+    };
+  }
+
   public checkUnitHit(u: Unit): boolean {
-    if (this.dead || u.team === this.ownerTeam || u.hp <= 0) return false;
+    if (this.dead || u.team === this.ownerTeam || u.hp <= 0 || u.flightZ > 36) return false;
 
     const dx = this.cx - u.x;
     const dy = this.groundY - u.y;
-    const hitR = this.radius + u.radius;
+    const dist = Math.hypot(dx, dy);
 
-    // High-arc shots fly over heads until descending near target
-    if (dx * dx + dy * dy < hitR * hitR && this.cz < 38) {
-      this.dead = true;
-      return true;
-    }
-    return false;
+    return dist < u.radius + this.radius + 3 && this.cz < 44;
   }
 }

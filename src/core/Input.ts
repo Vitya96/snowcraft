@@ -8,7 +8,7 @@ import { Unit } from '../entities/Unit';
 
 export class InputHandler {
   private canvas: HTMLCanvasElement;
-  public mousePos: Vector2D = { x: 400, y: 300 };
+  public mousePos: Vector2D = { x: 640, y: 360 };
   public selectedUnit: Unit | null = null;
   public allowedTeam: 'player' | 'enemy' = 'player';
   public matchPhase: MatchPhase = 'placement';
@@ -192,9 +192,9 @@ export class InputHandler {
         return;
       }
 
-      // Instant flat quick-throw toward mouse cursor coordinates!
+      // Instant flat quick-throw toward mouse cursor coordinates (0.4s cooldown)
       if (this.selectedUnit && this.selectedUnit.canAct && this.quickThrowCooldown <= 0) {
-        this.quickThrowCooldown = 0.34;
+        this.quickThrowCooldown = 0.4;
         this.onQuickThrow?.(this.selectedUnit, pos);
       }
     }

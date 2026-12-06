@@ -141,10 +141,10 @@ export class TacticalBotAI {
     const aliveBots = bots.filter(b => b.isAlive);
     if (aliveBots.length === 0) return;
 
-    // Preserve archetype roles in Horde & Defense Line modes (guardian, sniper, rusher, vanguard, engineer, rifleman, raider)
+    // Preserve archetype roles (guardian, sniper, rusher, vanguard, engineer, rifleman, raider, medic)
     const isArchetype = (r?: AIRole) =>
       r === 'guardian' || r === 'sniper' || r === 'rusher' || r === 'vanguard' ||
-      r === 'engineer' || r === 'rifleman' || r === 'raider';
+      r === 'engineer' || r === 'rifleman' || r === 'raider' || r === 'medic';
     aliveBots.forEach(b => {
       if (b.role && isArchetype(b.role)) {
         const ctx = this.getContext(b, b.role);
@@ -158,7 +158,7 @@ export class TacticalBotAI {
     if (tacticalBots.length === 1) {
       const sole = tacticalBots[0];
       const ctx = this.getContext(sole, 'distractor');
-      ctx.role = sole.hp <= 1 ? 'artillery' : 'distractor';
+      ctx.role = sole.hp <= sole.maxHp * 0.35 ? 'artillery' : 'distractor';
       sole.role = ctx.role;
       return;
     }
@@ -178,8 +178,8 @@ export class TacticalBotAI {
     sorted.forEach((bot, idx) => {
       let desiredRole = rolePlan[Math.min(idx, rolePlan.length - 1)];
 
-      // Injured bot (<30% HP) must NOT be distractor, should fall back to artillery/support
-      if (bot.hp <= 1) {
+      // Injured bot (<35% HP) must NOT be distractor, should fall back to artillery/support
+      if (bot.hp <= bot.maxHp * 0.35) {
         desiredRole = 'artillery';
       }
 
@@ -190,7 +190,7 @@ export class TacticalBotAI {
           bot.say('⚡ Taking the lead!', 1.4);
         } else if (desiredRole === 'flanker' && ctx.role !== 'flanker') {
           bot.say('🗡️ Moving to flank!', 1.4);
-        } else if (bot.hp <= 1 && ctx.role !== 'artillery') {
+        } else if (bot.hp <= bot.maxHp * 0.35 && ctx.role !== 'artillery') {
           bot.say('🛡️ Falling back!', 1.4);
         }
         ctx.role = desiredRole;
@@ -211,7 +211,9 @@ export class TacticalBotAI {
     powerups: PowerUp[] = [],
     windSpeed: number = 0,
     barriers: SnowBarrier[] = [],
-    nests: MachineGunNest[] = []
+    nests: MachineGunNest[] = [],
+    allies: Unit[] = [],
+    onMedicHeal?: (medic: Unit, targetX: number, targetY: number, deployCampfire: boolean) => void
   ): void {
     const aliveTargets = enemyUnits.filter(u => u.isAlive);
     if (aliveTargets.length === 0) return;
@@ -241,6 +243,57 @@ export class TacticalBotAI {
       ctx.lastAnticipationCheck += dt;
       ctx.jukeTimer -= dt;
 
+      // 3b. Wounded Crawl (< 20% HP): Slowly crawl backwards toward friendly cover!
+      if (bot.isCrawling) {
+        ctx.state = 'CRAWL_BACK';
+        const safeX = bot.team === 'player' ? 165 : mapW - 165;
+        const safeY = Math.max(90, Math.min(mapH - 90, bot.y));
+        bot.targetX = safeX;
+        bot.targetY = safeY;
+        bot.state = UnitState.Crawling;
+        // Keep facing toward enemies while crawling backwards!
+        bot.facing = bot.team === 'player' ? 1 : -1;
+        return;
+      }
+
+      // 3c. Combat Medic AI: Approach wounded/crawling teammates & toss hot thermoses / campfires
+      if (ctx.role === 'medic' && onMedicHeal) {
+        const friendlySquad = (allies.length > 0 ? allies : bots).filter(a => a.isAlive && a.team === bot.team);
+        const wounded = friendlySquad
+          .filter(a => a.id !== bot.id && a.hp < a.maxHp * 0.92)
+          .sort((a, b) => {
+            if (a.isCrawling !== b.isCrawling) return a.isCrawling ? -1 : 1;
+            return (a.hp / a.maxHp) - (b.hp / b.maxHp);
+          });
+
+        if (wounded.length > 0) {
+          const patient = wounded[0];
+          const dist = Math.hypot(patient.x - bot.x, patient.y - bot.y);
+          ctx.state = 'HEAL_ALLY';
+
+          if (dist > 255) {
+            // Move swiftly toward the wounded/crawling teammate
+            bot.moveTo(
+              patient.x + (bot.team === 'player' ? -60 : 60),
+              patient.y
+            );
+          } else {
+            // Within thermos throwing range!
+            bot.facing = patient.x >= bot.x ? 1 : -1;
+            if (bot.medicHealCooldown <= 0) {
+              const shouldCampfire = bot.medicCampfireCooldown <= 0 && (patient.isCrawling || patient.hp < patient.maxHp * 0.55);
+              bot.medicHealCooldown = 2.6;
+              if (shouldCampfire) bot.medicCampfireCooldown = 14.0;
+              onMedicHeal(bot, patient.x, patient.y, shouldCampfire);
+              bot.say(shouldCampfire ? '🔥 Чай і багаття!' : '☕ Гарячий чай!', 1.4);
+            } else if (dist > 140) {
+              bot.moveTo(patient.x + (bot.team === 'player' ? -45 : 45), patient.y);
+            }
+          }
+          return;
+        }
+      }
+
       // 4. Juking / Feint System (Direction Reversal or Sidestep Tap)
       this.evaluateJuking(dt, bot, ctx, params);
 
@@ -268,8 +321,8 @@ export class TacticalBotAI {
         return;
       }
 
-      // 8. Low-HP Panic & Kiting (<30% HP / hp <= 1)
-      if (bot.hp <= 1) {
+      // 8. Low-HP Panic & Kiting (<35% HP)
+      if (bot.hp <= bot.maxHp * 0.35) {
         ctx.isKiting = true;
         if (ctx.state !== 'RETREAT' && ctx.state !== 'GET_POWERUP') {
           ctx.state = 'RETREAT';
@@ -983,7 +1036,7 @@ export class TacticalBotAI {
       let score = (350 - dist) * params.powerupDesire;
 
       // Low-HP bots prioritize snow shield heavily
-      if (bot.hp <= 1 && pu.type === 'snow_shield') {
+      if (bot.hp <= bot.maxHp * 0.35 && pu.type === 'snow_shield') {
         score += 80;
       }
       // Artillery bots love mega snowballs

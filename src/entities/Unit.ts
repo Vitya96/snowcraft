@@ -16,20 +16,43 @@ export interface HitResult {
 
 export class Unit {
   public hp: number;
-  public maxHp: number = 3;
+  public maxHp: number = 100;
   public state: UnitState = UnitState.Idle;
   public facing: number = 1; // 1 = right, -1 = left
   public isBot: boolean = false;
   public difficulty: AIDifficulty = 'normal';
   public role?: AIRole;
 
-  // Equipment & Dismemberment States
+  // Equipment & Funny Hazard States
   public hasHat: boolean = true;
-  public bootsCount: number = 2; // 2 = both boots, 1 = missing one (hops/limps), 0 = bare socks
+  public bootsCount: number = 2; // 2 = both boots, 1 = missing one (hops at half speed!), 0 = bare socks
   public hasLeftArm: boolean = true;
   public hasRightArm: boolean = true;
   public isManningGun: boolean = false;
   public inTrenchBed: boolean = false;
+  public inSnowDrift: boolean = false;
+  public driftCheckTimer: number = 0;
+  public isTripped: boolean = false;
+  public isCrawling: boolean = false;
+
+  // Catapult Airborne Launch State
+  public flight: {
+    sx: number;
+    sy: number;
+    ex: number;
+    ey: number;
+    t: number;
+    duration: number;
+    maxH: number;
+  } | null = null;
+  public flightZ: number = 0;
+  public flightAngle: number = 0;
+  public justLandedCatapult: boolean = false;
+  public catapultCooldown: number = 0;
+
+  // Medic Ability Cooldowns
+  public medicHealCooldown: number = 0;
+  public medicCampfireCooldown: number = 0;
 
   // Corpse persistence (horde mode)
   public corpseTimer: number = 0;
@@ -40,17 +63,17 @@ export class Unit {
   public targetY: number;
   public vx: number = 0;
   public vy: number = 0;
-  public speed: number = 140;
-  public baseSpeed: number = 140;
+  public speed: number = 155;
+  public baseSpeed: number = 155;
   public onIce: boolean = false;
 
   // Stun
   public stunTimer: number = 0;
-  public readonly stunDuration: number = 1.5; // 1.5s stun on hit
+  public readonly stunDuration: number = 0.85;
 
-  // Throw Charging
+  // Throw Charging (1.0s full charge for RMB high-arc throw)
   public chargePower: number = 0;
-  public chargeDuration: number = 0.75;
+  public chargeDuration: number = 1.0;
   public aimTarget: Vector2D | null = null;
 
   // Power-ups & Special Abilities
@@ -85,7 +108,93 @@ export class Unit {
   }
 
   public get canAct(): boolean {
-    return this.isAlive && this.state !== UnitState.Stunned;
+    return this.isAlive && this.state !== UnitState.Stunned && this.state !== UnitState.Airborne;
+  }
+
+  public get effectiveSpeed(): number {
+    let spd = this.baseSpeed;
+    if (this.bootsCount === 1) spd *= 0.5;       // Hopping on one foot at half speed!
+    else if (this.bootsCount === 0) spd *= 0.42;
+    if (this.inSnowDrift) spd *= 0.62;           // Deep snow drift drag
+    if (this.isCrawling) spd *= 0.42;            // Wounded crawl speed
+    return spd;
+  }
+
+  public syncCrawlingState(): void {
+    if (!this.isAlive) {
+      this.isCrawling = false;
+      return;
+    }
+    this.isCrawling = this.hp > 0 && this.hp < this.maxHp * 0.2;
+    if (this.isCrawling && this.state === UnitState.Idle) {
+      this.state = UnitState.Crawling;
+    } else if (!this.isCrawling && this.state === UnitState.Crawling) {
+      this.state = UnitState.Idle;
+    }
+  }
+
+  public heal(amount: number): number {
+    if (!this.isAlive) return 0;
+    const prev = this.hp;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+    this.hpBarTimer = 3.2;
+    this.isTripped = false;
+    // Immediately end crawling & freezing/stunned states if healed!
+    if (this.state === UnitState.Stunned) {
+      this.stunTimer = 0;
+      this.state = UnitState.Idle;
+    }
+    this.syncCrawlingState();
+    return Math.round(this.hp - prev);
+  }
+
+  public trip(duration: number = 1.2): void {
+    if (!this.isAlive || this.state === UnitState.Airborne) return;
+    this.state = UnitState.Stunned;
+    this.stunTimer = duration;
+    this.isTripped = true;
+    this.chargePower = 0;
+    this.aimTarget = null;
+    this.vx *= 0.35;
+    this.vy *= 0.35;
+    this.say('Ой! Спіткнувся!', 1.3);
+  }
+
+  public loseBoot(): boolean {
+    if (this.bootsCount <= 1) return false;
+    this.bootsCount = 1;
+    this.speed = this.effectiveSpeed;
+    this.say('👢 Загубив чобіт!', 1.5);
+    return true;
+  }
+
+  public pickupBoot(): void {
+    if (this.bootsCount >= 2) return;
+    this.bootsCount = 2;
+    this.speed = this.effectiveSpeed;
+    this.say('👢 Чобіт знайдено!', 1.4);
+  }
+
+  public launchViaCatapult(targetX: number, targetY: number): void {
+    if (!this.isAlive || this.state === UnitState.Airborne) return;
+    this.state = UnitState.Airborne;
+    this.isTripped = false;
+    this.chargePower = 0;
+    this.aimTarget = null;
+    this.facing = targetX >= this.x ? 1 : -1;
+    this.flight = {
+      sx: this.x,
+      sy: this.y,
+      ex: targetX,
+      ey: targetY,
+      t: 0,
+      duration: 1.05,
+      maxH: 235
+    };
+    this.flightZ = 0;
+    this.flightAngle = 0;
+    this.catapultCooldown = 3.5;
+    this.say('🚀 ПОЛЕТІЛИ!!', 1.4);
   }
 
   public say(text: string, duration: number = 1.8): void {
@@ -130,7 +239,7 @@ export class Unit {
   public startCharge(aimPos: Vector2D): void {
     if (!this.canAct) return;
     this.state = UnitState.Charging;
-    this.chargePower = 0.2;
+    this.chargePower = 0.05;
     this.aimTarget = aimPos;
     this.facing = aimPos.x >= this.x ? 1 : -1;
   }
@@ -144,11 +253,11 @@ export class Unit {
 
   public releaseCharge(): { targetPos: Vector2D; power: number; powerup: PowerUpType | null } | null {
     if (this.state !== UnitState.Charging || !this.aimTarget) {
-      if (this.state === UnitState.Charging) this.state = UnitState.Idle;
+      if (this.state === UnitState.Charging) this.state = this.isCrawling ? UnitState.Crawling : UnitState.Idle;
       return null;
     }
 
-    const power = Math.max(0.4, this.chargePower);
+    const power = Math.max(0.25, this.chargePower);
     const targetPos = { ...this.aimTarget };
     const powerup = this.activePowerup;
 
@@ -157,14 +266,14 @@ export class Unit {
       this.activePowerup = null;
     }
 
-    this.state = UnitState.Idle;
+    this.state = this.isCrawling ? UnitState.Crawling : UnitState.Idle;
     this.chargePower = 0;
     this.aimTarget = null;
 
     return { targetPos, power, powerup };
   }
 
-  public takeHit(damage: number = 1): HitResult {
+  public takeHit(damage: number = 15, knockVx: number = 0, knockVy: number = 0): HitResult {
     const emptyRes: HitResult = {
       stunned: false,
       knockedOut: false,
@@ -180,59 +289,57 @@ export class Unit {
     if (this.shieldHp > 0) {
       this.shieldHp = 0;
       this.activePowerup = null;
-      this.say('🛡️ Shield Broke!', 1.4);
+      this.say('🛡️ Щит розбито!', 1.4);
       return { ...emptyRes, absorbedByShield: true };
     }
 
     this.hp -= damage;
-    this.hpBarTimer = 3.2; // Show auto-fading HP bar after hit
-    this.chargePower = 0;
-    this.aimTarget = null;
+    this.hpBarTimer = 3.5; // Show auto-fading HP bar after hit
 
     let lostHat = false;
     let lostBootSide: 'left' | 'right' | null = null;
     let lostArmSide: 'left' | 'right' | null = null;
 
     const isKnockout = this.hp <= 0;
-    const isHeavyHit = damage >= 2;
+    const isHeavyHit = damage >= 35;
 
-    // 2. Chance-based Hat Detachment (High ~35% on hit, 100% on heavy hit or knockout)
+    // 2. Chance-based Hat Detachment
     if (this.hasHat) {
-      if (isKnockout || isHeavyHit || Math.random() < 0.38) {
+      if (isKnockout || (isHeavyHit && Math.random() < 0.75) || Math.random() < 0.16) {
         this.hasHat = false;
         lostHat = true;
       }
     }
 
-    // 3. Chance-based Boot Detachment (~20% on hit, ~65% on heavy/knockout)
+    // 3. Chance-based Boot Detachment on heavy hit or knockout
     if (this.bootsCount > 0) {
-      if (isKnockout || (isHeavyHit && Math.random() < 0.65) || Math.random() < 0.22) {
+      if (isKnockout || (isHeavyHit && Math.random() < 0.35)) {
         lostBootSide = this.bootsCount === 2 ? 'right' : 'left';
         this.bootsCount--;
-        // Update speed penalty: 25% slower if missing 1 boot, 42% if missing both
-        this.speed = this.bootsCount === 1 ? this.baseSpeed * 0.75 : this.baseSpeed * 0.58;
+        this.speed = this.effectiveSpeed;
       }
     }
 
-    // 4. Detachable Arm (Cartoon / Snowman Stick/Mitten Style)
-    // Only on knockout or ultra-heavy hit (cannon blast / close-range burst)
-    if (isKnockout || (isHeavyHit && Math.random() < 0.35)) {
-      if (this.hasRightArm && (isKnockout ? Math.random() < 0.8 : Math.random() < 0.4)) {
+    // 4. Detachable Arm on knockout
+    if (isKnockout) {
+      if (this.hasRightArm && Math.random() < 0.7) {
         this.hasRightArm = false;
         lostArmSide = 'right';
-        this.chargeDuration = 1.05; // slower one-handed throw
-      } else if (this.hasLeftArm && isKnockout && Math.random() < 0.5) {
+      } else if (this.hasLeftArm && Math.random() < 0.4) {
         this.hasLeftArm = false;
         lostArmSide = 'left';
-        this.chargeDuration = 1.05;
       }
     }
 
     if (isKnockout) {
       this.hp = 0;
+      this.isCrawling = false;
+      this.isTripped = false;
       this.state = UnitState.KnockedOut;
       this.isManningGun = false;
-      this.say('💀 Frozen!', 1.6);
+      this.chargePower = 0;
+      this.aimTarget = null;
+      this.say('❄️ Нокаут!', 1.6);
       return {
         stunned: false,
         knockedOut: true,
@@ -243,12 +350,31 @@ export class Unit {
       };
     }
 
-    // 1.5s stun on hit
-    this.state = UnitState.Stunned;
-    this.stunTimer = this.stunDuration;
-    this.isManningGun = false;
+    this.syncCrawlingState();
+
+    // Heavy RMB hit: strong knockback + brief stun (0.75s)
+    // Light LMB hit: NO knockback, NO stun interruption (keeps gameplay snappy!)
+    if (isHeavyHit || Math.hypot(knockVx, knockVy) > 10) {
+      this.chargePower = 0;
+      this.aimTarget = null;
+      this.vx = knockVx;
+      this.vy = knockVy;
+      this.state = UnitState.Stunned;
+      this.stunTimer = 0.75;
+      this.isTripped = false;
+      this.isManningGun = false;
+      return {
+        stunned: true,
+        knockedOut: false,
+        absorbedByShield: false,
+        lostHat,
+        lostBootSide,
+        lostArmSide
+      };
+    }
+
     return {
-      stunned: true,
+      stunned: false,
       knockedOut: false,
       absorbedByShield: false,
       lostHat,
@@ -260,14 +386,10 @@ export class Unit {
   public update(dt: number, obstacles: Obstacle[], mapW: number, mapH: number, iceBounds?: { cx: number; cy: number; rx: number; ry: number }): void {
     if (this.state === UnitState.KnockedOut) return;
 
-    // Check Ice Surface
-    if (iceBounds) {
-      const dx = (this.x - iceBounds.cx) / iceBounds.rx;
-      const dy = (this.y - iceBounds.cy) / iceBounds.ry;
-      this.onIce = dx * dx + dy * dy < 1;
-    } else {
-      this.onIce = false;
-    }
+    this.justLandedCatapult = false;
+    if (this.catapultCooldown > 0) this.catapultCooldown = Math.max(0, this.catapultCooldown - dt);
+    if (this.medicHealCooldown > 0) this.medicHealCooldown = Math.max(0, this.medicHealCooldown - dt);
+    if (this.medicCampfireCooldown > 0) this.medicCampfireCooldown = Math.max(0, this.medicCampfireCooldown - dt);
 
     // Speech timer countdown
     if (this.speechTimer > 0) {
@@ -280,25 +402,74 @@ export class Unit {
       this.hpBarTimer = Math.max(0, this.hpBarTimer - dt);
     }
 
-    // Stun countdown
+    // Catapult Airborne Cartoon Parabolic Flight
+    if (this.state === UnitState.Airborne && this.flight) {
+      this.flight.t += dt / this.flight.duration;
+      const t = Math.min(1, this.flight.t);
+      this.x = this.flight.sx + (this.flight.ex - this.flight.sx) * t;
+      this.y = this.flight.sy + (this.flight.ey - this.flight.sy) * t;
+      this.flightZ = this.flight.maxH * 4 * t * (1 - t);
+      this.flightAngle += dt * 11 * this.facing;
+      this.targetX = this.x;
+      this.targetY = this.y;
+
+      if (this.flight.t >= 1) {
+        this.flight = null;
+        this.flightZ = 0;
+        this.flightAngle = 0;
+        this.vx = 0;
+        this.vy = 0;
+        this.state = UnitState.Stunned;
+        this.stunTimer = 1.0; // 1.0s dizzy stars upon landing in snow mound!
+        this.isTripped = true;
+        this.justLandedCatapult = true;
+        this.say('⭐ Ого посадка!', 1.2);
+      }
+      return;
+    }
+
+    // Check Ice Surface
+    if (iceBounds) {
+      const dx = (this.x - iceBounds.cx) / iceBounds.rx;
+      const dy = (this.y - iceBounds.cy) / iceBounds.ry;
+      this.onIce = dx * dx + dy * dy < 1;
+    } else {
+      this.onIce = false;
+    }
+
+    this.syncCrawlingState();
+    this.speed = this.effectiveSpeed;
+
+    // Stun / Knockback / Tripped countdown
     if (this.state === UnitState.Stunned) {
       this.stunTimer -= dt;
-      this.vx *= 0.85;
-      this.vy *= 0.85;
+      this.vx *= 0.86;
+      this.vy *= 0.86;
       this.x += this.vx * dt;
       this.y += this.vy * dt;
+
+      for (const obs of obstacles) {
+        if (obs.destroyed) continue;
+        const resolved = obs.resolveUnitCollision(this.x, this.y, this.radius);
+        this.x = resolved.x;
+        this.y = resolved.y;
+      }
+      this.x = Math.max(this.radius + 4, Math.min(mapW - this.radius - 4, this.x));
+      this.y = Math.max(this.radius + 4, Math.min(mapH - this.radius - 4, this.y));
+
       if (this.stunTimer <= 0) {
         this.stunTimer = 0;
-        this.state = UnitState.Idle;
+        this.isTripped = false;
+        this.state = this.isCrawling ? UnitState.Crawling : UnitState.Idle;
       }
       return;
     }
 
     // Moving with surface physics
     const friction = this.onIce ? 0.96 : 0.82;
-    const maxSpeed = this.onIce ? 190 : this.speed;
+    const maxSpeed = this.onIce ? Math.max(this.speed * 1.15, 130) : this.speed;
 
-    if (this.state === UnitState.Moving) {
+    if (this.state === UnitState.Moving || this.state === UnitState.Crawling) {
       const dx = this.targetX - this.x;
       const dy = this.targetY - this.y;
       const dist = Math.hypot(dx, dy);
@@ -309,12 +480,11 @@ export class Unit {
           this.y = this.targetY;
           this.vx = 0;
           this.vy = 0;
-          this.state = UnitState.Idle;
+          if (!this.isCrawling) this.state = UnitState.Idle;
         } else {
-          // Slow slide to a stop on ice
           this.vx *= friction;
           this.vy *= friction;
-          if (Math.hypot(this.vx, this.vy) < 8) {
+          if (Math.hypot(this.vx, this.vy) < 8 && !this.isCrawling) {
             this.state = UnitState.Idle;
           }
         }
@@ -322,7 +492,6 @@ export class Unit {
         const nx = dx / dist;
         const ny = dy / dist;
         if (this.onIce) {
-          // Glide momentum acceleration
           this.vx += nx * maxSpeed * 2.5 * dt;
           this.vy += ny * maxSpeed * 2.5 * dt;
           const v = Math.hypot(this.vx, this.vy);
@@ -336,8 +505,11 @@ export class Unit {
         }
 
         this.walkAnim += dt;
-        if (dx > 2) this.facing = 1;
-        else if (dx < -2) this.facing = -1;
+        // When crawling backwards toward friendly cover, keep facing enemies!
+        if (!this.isCrawling) {
+          if (dx > 2) this.facing = 1;
+          else if (dx < -2) this.facing = -1;
+        }
       }
     } else {
       // Idle friction decay

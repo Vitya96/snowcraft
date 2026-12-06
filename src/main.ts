@@ -264,14 +264,29 @@ function bootstrapGame(): void {
   const bannerNameInput = document.getElementById('bannerNameInput') as HTMLInputElement | null;
   const btnBannerSaveScore = document.getElementById('btnBannerSaveScore') as HTMLButtonElement | null;
   const bannerSaveStatus = document.getElementById('bannerSaveStatus');
+  const hudPlayerNick = document.getElementById('hudPlayerNick');
 
   let cachedEntries: LeaderboardEntry[] = [];
   let activeModeFilter: string = 'all';
   let lastEndedMatchStats: MatchStats | null = null;
 
+  const updateHudNick = (name: string): void => {
+    const label = name.trim() || 'Сніговик';
+    if (hudPlayerNick) hudPlayerNick.textContent = `👤 ${label}`;
+  };
+
   const savedName = leaderboard.getSavedPlayerName();
   if (lbPlayerNameInput && savedName) lbPlayerNameInput.value = savedName;
   if (bannerNameInput && savedName) bannerNameInput.value = savedName;
+  updateHudNick(savedName);
+
+  if (hudPlayerNick) {
+    hudPlayerNick.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openLeaderboardModal();
+      setTimeout(() => lbPlayerNameInput?.focus(), 60);
+    });
+  }
 
   const escapeHtml = (text: string): string =>
     text
@@ -412,6 +427,7 @@ function bootstrapGame(): void {
       btnSubmitCurrentScore.disabled = true;
       btnSubmitCurrentScore.textContent = '⏳ Збереження...';
       if (bannerNameInput) bannerNameInput.value = name;
+      updateHudNick(name);
 
       leaderboard.recordCareerStats(stats);
       refreshCareerUI();
@@ -434,17 +450,23 @@ function bootstrapGame(): void {
   }
 
   // Automatic match-end stats summary in Victory/Defeat Status Banner + Firebase save button
-  game.onMatchEnd = (_victory, stats) => {
+  game.onMatchEnd = (victory, stats) => {
     lastEndedMatchStats = stats;
     leaderboard.recordCareerStats(stats);
     refreshCareerUI();
 
+    const myTeam = game.getLocalTeam();
+    const winnerLabel = (victory ? myTeam : (myTeam === 'player' ? 'enemy' : 'player')) === 'player'
+      ? '🔴 Червоні'
+      : '🟢 Зелені';
+
     if (bannerStats) {
       bannerStats.innerHTML = `
-        <span>⭐ <b>${stats.score}</b></span>
-        <span>💥 КО: <b>${stats.kills}</b></span>
-        <span>🎯 <b>${stats.accuracy}%</b></span>
-        <span>⏱️ <b>${LeaderboardService.formatDuration(stats.durationSec)}</b></span>
+        <span>🏆 Переможець: <b>${winnerLabel}</b></span>
+        <span>⏱️ Час: <b>${LeaderboardService.formatDuration(stats.durationSec)}</b></span>
+        <span>🎯 Влучань: <b>${stats.hits}</b></span>
+        <span>💥 Нокаутів: <b>${stats.kills}</b></span>
+        <span>⭐ Очки: <b>${stats.score}</b></span>
       `;
     }
     if (bannerSaveStatus) {
@@ -453,7 +475,7 @@ function bootstrapGame(): void {
     }
     if (btnBannerSaveScore) {
       btnBannerSaveScore.disabled = false;
-      btnBannerSaveScore.textContent = '🏆 В рейтинг';
+      btnBannerSaveScore.textContent = '🏆 Зберегти рекорд';
     }
   };
 
@@ -462,6 +484,7 @@ function bootstrapGame(): void {
       const stats = lastEndedMatchStats || game.getMatchStats('session');
       const name = bannerNameInput?.value.trim() || leaderboard.getSavedPlayerName() || 'Сніговик';
       if (lbPlayerNameInput) lbPlayerNameInput.value = name;
+      updateHudNick(name);
 
       btnBannerSaveScore.disabled = true;
       btnBannerSaveScore.textContent = '⏳...';
@@ -476,7 +499,7 @@ function bootstrapGame(): void {
           bannerSaveStatus.textContent = result.error || 'Збережено локально.';
           bannerSaveStatus.className = 'lb-status-msg warn';
           btnBannerSaveScore.disabled = false;
-          btnBannerSaveScore.textContent = '🏆 В рейтинг';
+          btnBannerSaveScore.textContent = '🏆 Зберегти рекорд';
         }
       }
     });

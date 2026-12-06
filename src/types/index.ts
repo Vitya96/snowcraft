@@ -11,6 +11,8 @@ export enum UnitState {
   Idle = 'idle',
   Moving = 'moving',
   Charging = 'charging',
+  Crawling = 'crawling',
+  Airborne = 'airborne',
   Stunned = 'stunned',
   KnockedOut = 'knockedOut'
 }
@@ -33,9 +35,9 @@ export interface AvalancheSyncData {
 
 export type AIDifficulty = 'easy' | 'normal' | 'hard';
 
-export type AIState = 'SEEK_COVER' | 'PEEK_AND_AIM' | 'FLANK' | 'DODGE' | 'RETREAT' | 'GET_POWERUP' | 'BAIT_STRAFE' | 'CROSSFIRE_SYNC' | 'REPAIR_BARRIER' | 'TRENCH_DUCK' | 'RAID_RUSH';
+export type AIState = 'SEEK_COVER' | 'PEEK_AND_AIM' | 'FLANK' | 'DODGE' | 'RETREAT' | 'GET_POWERUP' | 'BAIT_STRAFE' | 'CROSSFIRE_SYNC' | 'REPAIR_BARRIER' | 'TRENCH_DUCK' | 'RAID_RUSH' | 'HEAL_ALLY' | 'CRAWL_BACK';
 
-export type AIRole = 'distractor' | 'flanker' | 'artillery' | 'guardian' | 'sniper' | 'rusher' | 'vanguard' | 'engineer' | 'rifleman' | 'raider';
+export type AIRole = 'distractor' | 'flanker' | 'artillery' | 'guardian' | 'sniper' | 'rusher' | 'vanguard' | 'engineer' | 'rifleman' | 'raider' | 'medic';
 
 export type PowerUpType = 'mega_snowball' | 'tri_shot' | 'snow_shield';
 
@@ -118,6 +120,59 @@ export interface UnitSyncData {
   role?: AIRole;
   activePowerup?: PowerUpType | null;
   speechText?: string | null;
+  hasHat?: boolean;
+  bootsCount?: number;
+  isCrawling?: boolean;
+  isTripped?: boolean;
+  flightZ?: number;
+  flightAngle?: number;
+}
+
+export interface SnowDriftZone {
+  id: number;
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+}
+
+export interface DroppedBootItem {
+  id: number;
+  x: number;
+  y: number;
+  team: Team;
+  collected: boolean;
+}
+
+export interface SnowCatapultData {
+  id: number;
+  team: Team;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  cooldown: number;
+  armAngle: number;
+}
+
+export interface ThermosSyncData {
+  id: number;
+  cx: number;
+  cy: number;
+  cz: number;
+  groundY: number;
+  ownerTeam: Team;
+  dead: boolean;
+}
+
+export interface CampfireData {
+  id: number;
+  x: number;
+  y: number;
+  team: Team;
+  life: number;
+  maxLife: number;
+  radius: number;
 }
 
 export interface SnowballSyncData {
@@ -177,6 +232,12 @@ export interface GameStateSync {
   hostReady?: boolean;
   guestReady?: boolean;
   avalanche?: AvalancheSyncData;
+  // Funny Hazards & Medic Mechanics
+  droppedBoots?: DroppedBootItem[];
+  thermoses?: ThermosSyncData[];
+  campfires?: CampfireData[];
+  catapults?: SnowCatapultData[];
+  snowDrifts?: SnowDriftZone[];
 }
 
 export interface GuestInputKeys {

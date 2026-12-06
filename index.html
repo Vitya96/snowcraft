@@ -7,68 +7,79 @@
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
+  <!-- Cozy Winter Animated Falling CSS Snowflakes Background -->
+  <div class="winter-snowflakes" aria-hidden="true">
+    <span class="flake">❄</span><span class="flake">❅</span><span class="flake">❆</span>
+    <span class="flake">❄</span><span class="flake">❅</span><span class="flake">❄</span>
+    <span class="flake">❆</span><span class="flake">❄</span><span class="flake">❅</span>
+    <span class="flake">❄</span><span class="flake">❆</span><span class="flake">❅</span>
+    <span class="flake">❄</span><span class="flake">❅</span><span class="flake">❆</span>
+    <span class="flake">❄</span>
+  </div>
+
   <div id="app">
-    <!-- Minimalist Slim Settings Bar -->
-    <header class="game-header">
-      <div class="header-title">
-        <span class="snow-icon">⛄</span>
-        <h1>SNOWCRAFT</h1>
-        <span id="netBadge" class="badge">Solo</span>
-      </div>
-
-      <div class="header-controls">
-        <select id="difficultySelect" class="ui-select" title="Складність ботів">
-          <option value="easy">🟢 Easy</option>
-          <option value="normal" selected>🟡 Normal</option>
-          <option value="hard">🔴 Hard</option>
-        </select>
-
-        <select id="modeSelect" class="ui-select" title="Режим гри">
-          <option value="solo" selected>❄️ Класика (Траншеї + 5с)</option>
-          <option value="duel">⚔️ 1 vs 1 Duel (P2P)</option>
-          <option value="team">👥 Team with Bots (P2P)</option>
-          <option value="horde">🌊 Endless Horde</option>
-          <option value="defense_line">💣 Defense Line (10v10)</option>
-          <option value="trench_warfare">🪖 Trench Warfare (Окопи)</option>
-        </select>
-
-        <select id="mapSelect" class="ui-select" title="Карта">
-          <option value="0" selected>🌲 Snowy Meadow</option>
-          <option value="1">⛸️ Frozen Ice Lake</option>
-          <option value="2">🏰 Pine Fortress</option>
-          <option value="3">💨 Blizzard Ridge</option>
-          <option value="4">🛡️ Defense Line</option>
-          <option value="5">🪖 Trench Warfare</option>
-        </select>
-
-        <!-- Mode-specific action controls (shown only in relevant modes) -->
-        <div id="defenseHUD" class="mode-extra-hud hidden">
-          <span class="extra-pill red">💣 <b id="cannonRedHp">500</b></span>
-          <span class="extra-pill timer">⏳ <b id="reinforceTimer">00:07</b></span>
-          <span class="extra-pill green">💣 <b id="cannonGreenHp">500</b></span>
-          <button id="btnCannonControl" class="ui-btn danger-btn">💣 Мортира</button>
+    <!-- Top Frosted-Glass Menu Shell (100% Outside & Above Canvas — 0px Overlap!) -->
+    <div class="top-hud-shell">
+      <header class="game-header">
+        <div class="header-title">
+          <span class="snow-icon">⛄</span>
+          <h1>SNOWCRAFT</h1>
+          <span id="netBadge" class="badge">Solo</span>
+          <button id="hudPlayerNick" class="nick-pill" title="Натисни, щоб змінити нікнейм або відкрити рейтинг">👤 Сніговик</button>
         </div>
 
-        <div id="trenchHUD" class="mode-extra-hud hidden">
-          <span class="hidden"><b id="trenchRedTickets">75</b><b id="trenchTimer">00:08</b><b id="trenchGreenTickets">75</b></span>
-          <span id="trenchSuddenDeath" class="sudden-death-badge hidden">⚠️ SUDDEN DEATH</span>
-          <button id="btnMGControl" class="ui-btn primary-btn">🔫 Кулемет</button>
+        <div class="header-controls">
+          <select id="difficultySelect" class="ui-select" title="Складність ботів">
+            <option value="easy">🟢 Easy</option>
+            <option value="normal" selected>🟡 Normal</option>
+            <option value="hard">🔴 Hard</option>
+          </select>
+
+          <select id="modeSelect" class="ui-select" title="Режим гри">
+            <option value="solo" selected>❄️ Класика (Траншеї + Медик)</option>
+            <option value="duel">⚔️ 1 vs 1 Duel (P2P)</option>
+            <option value="team">👥 Team with Bots (P2P)</option>
+            <option value="horde">🌊 Endless Horde</option>
+            <option value="defense_line">💣 Defense Line (10v10)</option>
+            <option value="trench_warfare">🪖 Trench Warfare (Окопи)</option>
+          </select>
+
+          <select id="mapSelect" class="ui-select" title="Карта">
+            <option value="0" selected>🌲 Snowy Meadow</option>
+            <option value="1">⛸️ Frozen Ice Lake</option>
+            <option value="2">🏰 Pine Fortress</option>
+            <option value="3">💨 Blizzard Ridge</option>
+            <option value="4">🛡️ Defense Line</option>
+            <option value="5">🪖 Trench Warfare</option>
+          </select>
+
+          <!-- Mode-specific action controls (shown only in relevant modes) -->
+          <div id="defenseHUD" class="mode-extra-hud hidden">
+            <span class="extra-pill red">💣 <b id="cannonRedHp">500</b></span>
+            <span class="extra-pill timer">⏳ <b id="reinforceTimer">00:07</b></span>
+            <span class="extra-pill green">💣 <b id="cannonGreenHp">500</b></span>
+            <button id="btnCannonControl" class="ui-btn danger-btn">💣 Мортира</button>
+          </div>
+
+          <div id="trenchHUD" class="mode-extra-hud hidden">
+            <span class="hidden"><b id="trenchRedTickets">75</b><b id="trenchTimer">00:08</b><b id="trenchGreenTickets">75</b></span>
+            <span id="trenchSuddenDeath" class="sudden-death-badge hidden">⚠️ SUDDEN DEATH</span>
+            <button id="btnMGControl" class="ui-btn primary-btn">🔫 Кулемет</button>
+          </div>
+
+          <div id="hordeHUD" class="mode-extra-hud hidden">
+            <span class="extra-pill timer">⏱️ <b id="hordeTimer">00:00</b></span>
+            <span class="extra-pill">🌊 <b id="hordeWave">0</b></span>
+            <span class="extra-pill">💀 <b id="hordeScore">0</b></span>
+          </div>
+
+          <button id="soundBtn" class="ui-btn icon-btn" title="Звук">🔊</button>
+          <button id="restartBtn" class="ui-btn primary-btn" title="Перезапустити бій">↺</button>
         </div>
+      </header>
 
-        <div id="hordeHUD" class="mode-extra-hud hidden">
-          <span class="extra-pill timer">⏱️ <b id="hordeTimer">00:00</b></span>
-          <span class="extra-pill">🌊 <b id="hordeWave">0</b></span>
-          <span class="extra-pill">💀 <b id="hordeScore">0</b></span>
-        </div>
-
-        <button id="soundBtn" class="ui-btn icon-btn" title="Звук">🔊</button>
-        <button id="restartBtn" class="ui-btn primary-btn" title="Перезапустити бій">↺</button>
-      </div>
-    </header>
-
-    <!-- Canvas Wrapper (800x600 native) with Minimalist Frosted-Glass Floating Top Pill HUD -->
-    <div class="canvas-wrapper">
-      <div class="floating-hud" id="floatingHud">
+      <!-- Separate Top Status Bar (Scores, Timer, P2P, Ready, Leaderboard, Rules) -->
+      <div class="top-status-bar" id="floatingHud">
         <!-- Left: P2P Controls -->
         <div class="hud-left" id="p2pToolbar">
           <div class="p2p-group">
@@ -90,16 +101,16 @@
           <div class="hud-pill red-pill">
             <span class="pill-dot red"></span>
             <span>Червоні</span>
-            <b id="playerCount">3</b>
+            <b id="playerCount">4</b>
           </div>
 
           <div class="hud-center-pill" id="spawnBadge">
             <span>⏳</span>
-            <b id="spawnTimer">5.0s</b>
+            <b id="spawnTimer">8.0s</b>
           </div>
 
           <div class="hud-pill green-pill">
-            <b id="enemyCount">3</b>
+            <b id="enemyCount">4</b>
             <span>Зелені</span>
             <span class="pill-dot green"></span>
           </div>
@@ -112,21 +123,28 @@
           <button id="btnRules" class="hud-rules-btn" title="Відкрити правила гри">📖 Правила</button>
         </div>
       </div>
+    </div>
 
-      <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <!-- Festive Pine-Garland Framed Battlefield Stage (Starts Strictly Below Menu — 0px Overlap) -->
+    <div class="garland-frame">
+      <div class="garland-lights garland-top" aria-hidden="true"></div>
+      <div class="canvas-wrapper">
+        <canvas id="gameCanvas" width="1280" height="720"></canvas>
 
-      <!-- Status Banner Overlay (Victory / Defeat) -->
-      <div id="statusBanner" class="status-banner hidden">
-        <h2 id="bannerTitle">VICTORY!</h2>
-        <p id="bannerDesc">All enemy snow-fighters knocked out.</p>
-        <div id="bannerStats" class="banner-stats"></div>
-        <div class="banner-save-row">
-          <input type="text" id="bannerNameInput" class="lb-name-input" placeholder="Твій нікнейм" maxlength="18" />
-          <button id="btnBannerSaveScore" class="ui-btn save-score-btn">🏆 В рейтинг</button>
+        <!-- Match End Win/Defeat Modal Overlay -->
+        <div id="statusBanner" class="status-banner hidden">
+          <h2 id="bannerTitle">Червоні Перемогли!</h2>
+          <p id="bannerDesc">Усі бійці супротивника переможені!</p>
+          <div id="bannerStats" class="banner-stats"></div>
+          <div class="banner-save-row">
+            <input type="text" id="bannerNameInput" class="lb-name-input" placeholder="Твій нікнейм" maxlength="18" />
+            <button id="btnBannerSaveScore" class="ui-btn save-score-btn">🏆 Зберегти рекорд</button>
+          </div>
+          <span id="bannerSaveStatus" class="lb-status-msg"></span>
+          <button id="bannerActionBtn" class="ui-btn primary-btn">↺ Грати знову</button>
         </div>
-        <span id="bannerSaveStatus" class="lb-status-msg"></span>
-        <button id="bannerActionBtn" class="ui-btn primary-btn">Play Again</button>
       </div>
+      <div class="garland-lights garland-bottom" aria-hidden="true"></div>
     </div>
   </div>
 
@@ -210,17 +228,17 @@
           <h3>🎮 Керування</h3>
           <p>
             <strong>WASD / Стрілки:</strong> прямий рух активного бійця.<br />
-            <strong>Tab / Space або клік по союзнику:</strong> перемикання між живими бійцями (решта працюють під керуванням ШІ).<br />
-            <strong>ЛКМ (Ліва кнопка):</strong> миттєвий швидкий плоский кидок у бік курсора.<br />
-            <strong>Утримання ПКМ (Права кнопка):</strong> зарядка високого навісного кидка через укриття зі збільшеним сплешем.
+            <strong>Tab / Space або клік по союзнику:</strong> перемикання між живими бійцями.<br />
+            <strong>ЛКМ (Швидкий кидок):</strong> миттєвий плоский постріл на середню дистанцію (15 HP, перезарядка 0.4с).<br />
+            <strong>Утримання ПКМ (Сильний навіс):</strong> зарядка за 1.0с із пунктирною дугою, летить через укриття (до 45 HP + сильне відкидання!).
           </p>
         </section>
 
         <section class="rules-section">
-          <h3>📍 Розстановка та небезпеки</h3>
+          <h3>🩺 Медик та кумедні механіки</h3>
           <p>
-            <strong>Фаза розстановки (10с):</strong> перед стартом перетягуйте бійців у межах своєї траншеї та тисніть <strong>«Готовий!»</strong>.<br />
-            <strong>⚠️ Лавина:</strong> кожні 25–40с із тремтінням екрана по центру котиться гігантський сніговий ком — він збиває всіх бійців і руйнує іглу на своєму шляху!
+            <strong>➕ Санітар/Медик:</strong> у білій шапці з червоним хрестом — підбігає до поранених, кидає гарячий термос (+30 HP і миттєво піднімає на ноги) та розпалює зігріваюче багаття!<br />
+            <strong>👢 Замети, катапульта й відповзання:</strong> у глибоких заметах 5% шанс спіткнутися або загубити чобіт (боєць стрибає на одній нозі удвічі повільніше, доки не підбере чобіт); при &lt;20% HP боєць відповзає назад; катапульта перекидає через усе поле!
           </p>
         </section>
 

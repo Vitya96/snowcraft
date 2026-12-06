@@ -10,12 +10,12 @@ export class AvalancheHazard {
   public warningTimer: number = 0;
   public readonly warningDuration: number = 2.0;
 
-  public laneX: number = 400;
-  public x: number = 400;
+  public laneX: number = 640;
+  public x: number = 640;
   public y: number = -50;
-  public radius: number = 36;
+  public radius: number = 38;
   public angle: number = 0;
-  public speedY: number = 215;
+  public speedY: number = 225;
 
   public hitUnitIds: Set<number> = new Set();
   public trailAccum: number = 0;
@@ -28,10 +28,10 @@ export class AvalancheHazard {
     this.state = 'idle';
     this.cooldownTimer = 25 + Math.random() * 15; // 25-40s
     this.warningTimer = 0;
-    this.laneX = 400;
-    this.x = 400;
+    this.laneX = 640;
+    this.x = 640;
     this.y = -50;
-    this.radius = 36;
+    this.radius = 38;
     this.angle = 0;
     this.hitUnitIds.clear();
     this.trailAccum = 0;
@@ -43,7 +43,7 @@ export class AvalancheHazard {
   public triggerNow(laneX?: number): void {
     this.state = 'warning';
     this.warningTimer = this.warningDuration;
-    this.laneX = laneX ?? (355 + Math.random() * 90); // Strictly inside neutral No Man's Land
+    this.laneX = laneX ?? (555 + Math.random() * 170); // Strictly inside neutral No Man's Land (1280px wide)
     this.x = this.laneX;
     this.y = -50;
     this.radius = 36;
@@ -97,8 +97,8 @@ export class AvalancheHazard {
     if (this.state === 'rolling') {
       const prevY = this.y;
       this.y += this.speedY * dt;
-      // Gentle organic weave down the neutral creek/meadow (strictly avoiding trenches at x < 215 and x > 585)
-      this.x = Math.max(295, Math.min(505, this.laneX + Math.sin(this.y * 0.014) * 24));
+      // Gentle organic weave down the neutral creek/meadow (1280px map)
+      this.x = Math.max(480, Math.min(800, this.laneX + Math.sin(this.y * 0.014) * 32));
       this.angle += dt * 5.2;
       // Snowball picks up snow as it rolls!
       this.radius = Math.min(44, 35 + Math.max(0, this.y / mapHeight) * 9);
