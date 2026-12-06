@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://snow-craft.web.app/sitemap.xml
