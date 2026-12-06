@@ -675,6 +675,7 @@ export class Game {
     this.powerups = [];
     this.fallenUnits = [];
     this.assets.footsteps = [];
+    this.assets.snowSplashes = [];
     this.assets.flyingDebris = [];
     this.powerupSpawnTimer = 8;
     this.botAI.reset();
@@ -1330,6 +1331,11 @@ export class Game {
       for (const sb of this.snowballs) {
         if (sb.dead) continue;
         sb.update(dt, this.currentMap.windSpeed);
+        if (sb.dead) {
+          // Snowball landed on snow terrain -> soft white splash + 4-6 powdery particles
+          this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, sb.isMega);
+          continue;
+        }
 
         // Check Obstacle Collisions
         for (const obs of this.obstacles) {
@@ -1949,18 +1955,13 @@ export class Game {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, this.width, this.height);
 
-    // Subtle Center Snow Line
-    ctx.save();
-    ctx.setLineDash([8, 8]);
-    ctx.strokeStyle = 'rgba(185, 211, 230, 0.55)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(this.width / 2, 0);
-    ctx.lineTo(this.width / 2, this.height);
-    ctx.stroke();
-    ctx.restore();
+    // 1b. Winding Frozen Blue Creek & Soft Snow Mounds in No Man's Land
+    if (!map.hasIce) {
+      this.assets.drawFrozenStreamAndMounds(ctx, this.width, this.height);
+    }
 
-    // 1b. Subtle Snow Footsteps left by moving units
+    // 1c. Subtle Snow Impact Splashes & Dual-Footstep Trails
+    this.assets.drawSnowSplashes(ctx);
     this.assets.drawFootsteps(ctx);
 
     // 2. Frozen Ice Lake Surface
@@ -2056,7 +2057,7 @@ export class Game {
       }
     }
 
-    // 5. Snowballs
+    // 5. Snowballs (with dashed parabolic arcs & ground landing shadows)
     for (const sb of this.snowballs) {
       this.assets.drawSnowball(ctx, {
         cx: sb.cx,
@@ -2064,7 +2065,14 @@ export class Game {
         cz: sb.cz,
         groundY: sb.groundY,
         dead: sb.dead,
-        isMega: sb.isMega
+        isMega: sb.isMega,
+        sx: sb.sx,
+        sy: sb.sy,
+        ex: sb.ex,
+        ey: sb.ey,
+        maxH: sb.maxH,
+        t: sb.t,
+        windOffset: sb.windOffset
       });
     }
 
