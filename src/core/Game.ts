@@ -22,7 +22,7 @@ import { Barbwire } from '../entities/Barbwire';
 import { MachineGunNest } from '../entities/MachineGunNest';
 import { TrenchDirector } from '../trench/TrenchDirector';
 import { AvalancheHazard } from '../entities/AvalancheBall';
-import { AIDifficulty, AIRole, GameMode, GameStateSync, MapDefinition, MatchPhase, NetworkMessage, PowerUpType, Team, UnitState } from '../types';
+import { AIDifficulty, AIRole, GameMode, GameStateSync, GuestInputAim, GuestInputKeys, MapDefinition, MatchPhase, NetworkMessage, PowerUpType, Team, UnitState } from '../types';
 
 export class Game {
   public canvas: HTMLCanvasElement;
@@ -89,7 +89,18 @@ export class Game {
   public hostReady: boolean = false;
   public guestReady: boolean = false;
   public avalanche: AvalancheHazard = new AvalancheHazard();
-  private guestMoveSyncTimer: number = 0;
+
+  // P2P Guest Continuous Input State (Host authoritative + Guest sender)
+  private guestInputSendTimer: number = 0;
+  private guestPendingShoot: boolean = false;
+  private guestWasAiming: boolean = false;
+  private guestShotCooldown: number = 0;
+  private guestControlledUnitId: number | null = null;
+  private latestGuestInput: {
+    selectedUnitId: number | null;
+    keys: GuestInputKeys;
+    aim: GuestInputAim;
+  } | null = null;
 
   // DOM HUD references
   private playerCountEl: HTMLElement | null;
@@ -340,6 +351,8 @@ export class Game {
   private setupInputCallbacks(): void {
     // 0. Intercept Canvas Down for Cannon or Machine Gun Selection / Firing
     this.input.onCanvasDown = (pos, button) => {
+      if (this.getLocalTeam() !== 'player') return false;
+
       // Trench Warfare: Machine Gun Control
       if (this.mode === 'trench_warfare') {
         // Check if user clicked on a friendly machine gun nest
@@ -444,14 +457,11 @@ export class Game {
     // 1. LMB Instant Quick-Throw (flat trajectory toward mouse cursor)
     this.input.onQuickThrow = (unit, targetPos) => {
       if (this.matchPhase !== 'combat') return;
+      if (unit.team !== this.getLocalTeam()) return;
       unit.facing = targetPos.x >= unit.x ? 1 : -1;
       if (this.network.isConnected && !this.network.isHost) {
-        this.network.send({
-          type: 'INPUT_QUICK_THROW',
-          unitId: unit.id,
-          aimX: targetPos.x,
-          aimY: targetPos.y
-        });
+        this.guestPendingShoot = true;
+        this.sendGuestInputPacket(targetPos.x, targetPos.y, false, true);
         return;
       }
       this.executeThrow(unit, targetPos.x, targetPos.y, 0.55, unit.activePowerup, false);
@@ -460,44 +470,27 @@ export class Game {
     // 2. RMB Start Charge (high-arc, high-power throw)
     this.input.onStartCharge = (unit, aimPos) => {
       if (this.matchPhase !== 'combat') return;
-      if (this.network.isConnected && !this.network.isHost) {
-        this.network.send({
-          type: 'INPUT_START_CHARGE',
-          unitId: unit.id,
-          aimX: aimPos.x,
-          aimY: aimPos.y
-        });
-        unit.startCharge(aimPos);
-        return;
-      }
+      if (unit.team !== this.getLocalTeam()) return;
       unit.startCharge(aimPos);
+      if (this.network.isConnected && !this.network.isHost) {
+        this.sendGuestInputPacket(aimPos.x, aimPos.y, true, false);
+      }
     };
 
     // 3. RMB Update Charge
     this.input.onUpdateCharge = (unit, aimPos, dt) => {
       if (this.matchPhase !== 'combat') return;
-      if (this.network.isConnected && !this.network.isHost) {
-        this.network.send({
-          type: 'INPUT_UPDATE_CHARGE',
-          unitId: unit.id,
-          aimX: aimPos.x,
-          aimY: aimPos.y
-        });
-        unit.updateCharge(aimPos, dt);
-        return;
-      }
+      if (unit.team !== this.getLocalTeam()) return;
       unit.updateCharge(aimPos, dt);
     };
 
     // 4. RMB Release High-Arc Throw (bypasses low cover + increased impact/splash damage)
     this.input.onReleaseThrow = (unit) => {
       if (this.matchPhase !== 'combat') return;
+      if (unit.team !== this.getLocalTeam()) return;
       if (this.network.isConnected && !this.network.isHost) {
-        this.network.send({
-          type: 'INPUT_RELEASE_THROW',
-          unitId: unit.id
-        });
         unit.releaseCharge();
+        this.sendGuestInputPacket(this.input.mousePos.x, this.input.mousePos.y, false, false);
         return;
       }
       const release = unit.releaseCharge();
@@ -523,6 +516,42 @@ export class Game {
         this.executeThrow(unit, release.targetPos.x, release.targetPos.y, release.power, release.powerup, true);
       }
     };
+  }
+
+  /**
+   * Strict Team Binding: Host/Solo always controls Team Red ('player'); Guest always controls Team Green ('enemy')
+   */
+  public getLocalTeam(): Team {
+    return (this.network.isConnected && !this.network.isHost) ? 'enemy' : 'player';
+  }
+
+  /**
+   * Sends a unified GUEST_INPUT packet from Guest to Host over WebRTC DataChannel
+   */
+  public sendGuestInputPacket(
+    aimX: number = this.input.mousePos.x,
+    aimY: number = this.input.mousePos.y,
+    isAiming: boolean = this.input.isChargingRMB,
+    isShooting: boolean = this.guestPendingShoot
+  ): void {
+    if (!this.network.isConnected || this.network.isHost) return;
+    const selectedId =
+      this.input.selectedUnit && this.input.selectedUnit.team === 'enemy' && this.input.selectedUnit.isAlive
+        ? this.input.selectedUnit.id
+        : null;
+
+    this.network.send({
+      type: 'GUEST_INPUT',
+      selectedUnitId: selectedId,
+      keys: this.input.getKeyState(),
+      aim: {
+        x: Math.round(aimX),
+        y: Math.round(aimY),
+        isAiming,
+        isShooting
+      }
+    });
+    this.guestPendingShoot = false;
   }
 
   public getPlacementBounds(team: Team): { minX: number; maxX: number; minY: number; maxY: number } {
@@ -570,7 +599,7 @@ export class Game {
   }
 
   public selectControlledUnit(target: Unit): void {
-    const myTeam = this.network.isConnected && !this.network.isHost ? 'enemy' : 'player';
+    const myTeam = this.getLocalTeam();
     if (!target.isAlive || target.team !== myTeam) return;
 
     const mySquad = myTeam === 'player' ? this.playerUnits : this.enemyUnits;
@@ -582,11 +611,12 @@ export class Game {
 
     if (this.network.isConnected && !this.network.isHost) {
       this.network.send({ type: 'INPUT_SELECT_UNIT', unitId: target.id });
+      this.sendGuestInputPacket();
     }
   }
 
   public cycleControlledUnit(): void {
-    const myTeam = this.network.isConnected && !this.network.isHost ? 'enemy' : 'player';
+    const myTeam = this.getLocalTeam();
     const mySquad = (myTeam === 'player' ? this.playerUnits : this.enemyUnits).filter(u => u.isAlive);
     if (mySquad.length === 0) return;
 
@@ -597,14 +627,31 @@ export class Game {
 
   private setupNetworkCallbacks(): void {
     this.network.onConnected = (role) => {
-      this.updateNetworkBadge(`${role === 'host' ? '👑 Host' : '🟢 Guest'} (Connected)`);
+      this.updateNetworkBadge(`${role === 'host' ? '👑 Host (Червоні)' : '🟢 Guest (Зелені)'}`);
       if (role === 'guest') {
+        // Strict Team Binding: Guest strictly controls Team Green ('enemy')
         this.input.allowedTeam = 'enemy';
+        const greenUnit = this.enemyUnits.find(u => u.isAlive && !u.isBot) || this.enemyUnits.find(u => u.isAlive) || null;
+        if (greenUnit) {
+          this.selectControlledUnit(greenUnit);
+        }
       } else {
+        // Strict Team Binding: Host strictly controls Team Red ('player')
         this.input.allowedTeam = 'player';
-      }
+        const redUnit = this.playerUnits.find(u => u.isAlive && !u.isBot) || this.playerUnits.find(u => u.isAlive) || null;
+        if (redUnit) {
+          this.selectControlledUnit(redUnit);
+        }
 
-      if (this.network.isHost) {
+        // Assign one living Green unit to Guest human control immediately
+        const guestGreen = this.enemyUnits.find(u => u.isAlive) || null;
+        if (guestGreen) {
+          this.guestControlledUnitId = guestGreen.id;
+          for (const eu of this.enemyUnits) {
+            eu.isBot = eu !== guestGreen;
+          }
+        }
+
         this.network.send({
           type: 'LOBBY_UPDATE',
           roomCode: this.network.roomCode || '',
@@ -613,12 +660,22 @@ export class Game {
           mapId: this.currentMapId,
           guestConnected: true
         });
+        this.broadcastStateSync();
       }
     };
 
     this.network.onDisconnected = () => {
       this.input.allowedTeam = 'player';
-      this.updateNetworkBadge('Offline / Solo');
+      this.latestGuestInput = null;
+      this.guestWasAiming = false;
+      this.guestControlledUnitId = null;
+      for (const eu of this.enemyUnits) {
+        eu.isBot = true;
+        eu.difficulty = this.difficulty;
+      }
+      const redUnit = this.playerUnits.find(u => u.isAlive) || null;
+      if (redUnit) this.selectControlledUnit(redUnit);
+      this.updateNetworkBadge('Solo');
     };
 
     this.network.onMessage = (msg: NetworkMessage) => {
@@ -628,9 +685,23 @@ export class Game {
 
   private handleNetworkMessage(msg: NetworkMessage): void {
     if (this.network.isHost) {
-      // Host receives guest input commands
+      // Host receives guest input commands (strictly scoped to Team Green 'enemy')
       const guestTeam = 'enemy';
       switch (msg.type) {
+        case 'GUEST_INPUT': {
+          this.latestGuestInput = {
+            selectedUnitId: msg.selectedUnitId,
+            keys: msg.keys,
+            aim: msg.aim
+          };
+          if (msg.selectedUnitId !== null) {
+            this.guestControlledUnitId = msg.selectedUnitId;
+          }
+          if (msg.aim.isShooting) {
+            this.guestPendingShoot = true;
+          }
+          break;
+        }
         case 'INPUT_MOVE': {
           if (this.matchPhase !== 'combat') break;
           const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
@@ -649,6 +720,7 @@ export class Game {
         case 'INPUT_SELECT_UNIT': {
           const target = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam && unit.isAlive);
           if (target) {
+            this.guestControlledUnitId = target.id;
             for (const u of this.enemyUnits) {
               u.isBot = u !== target;
               if (u.isBot) u.difficulty = this.difficulty;
@@ -696,6 +768,7 @@ export class Game {
         }
         case 'RESTART_MATCH': {
           this.resetGame();
+          this.network.send({ type: 'RESTART_MATCH' });
           break;
         }
       }
@@ -715,12 +788,20 @@ export class Game {
           this.resetGame();
           break;
         }
+        case 'RESTART_MATCH': {
+          this.resetGame();
+          break;
+        }
         case 'LOBBY_UPDATE': {
+          const mapChanged = this.currentMapId !== msg.mapId || this.mode !== msg.mode;
           this.mode = msg.mode;
           this.difficulty = msg.difficulty;
           this.currentMapId = msg.mapId;
           this.syncDropdowns();
           this.botAI.setDifficulty(this.difficulty);
+          if (mapChanged) {
+            this.resetGame();
+          }
           break;
         }
       }
@@ -732,6 +813,7 @@ export class Game {
     this.difficulty = state.difficulty;
     this.currentMapId = state.mapId;
     this.isGameOver = state.gameOver;
+    this.input.allowedTeam = 'enemy';
 
     if (state.matchPhase) {
       this.matchPhase = state.matchPhase;
@@ -768,15 +850,45 @@ export class Game {
       u.x = uData.x;
       u.y = uData.y;
       u.hp = uData.hp;
-      u.state = uData.state;
-      u.facing = uData.facing;
-      u.chargePower = uData.chargePower;
+      u.maxHp = uData.maxHp;
       u.stunTimer = uData.stunTimer;
       u.isBot = uData.isBot;
       u.difficulty = uData.difficulty || this.difficulty;
       u.role = uData.role;
       u.activePowerup = uData.activePowerup || null;
       u.speechText = uData.speechText || null;
+
+      // Preserve smooth local RMB charging arc on Guest's own controlled Green unit
+      const preserveLocalAim =
+        u === this.input.selectedUnit &&
+        u.team === 'enemy' &&
+        this.input.isChargingRMB &&
+        u.isAlive &&
+        u.stunTimer <= 0;
+
+      if (!preserveLocalAim) {
+        u.state = uData.state;
+        u.facing = uData.facing;
+        u.chargePower = uData.chargePower;
+      }
+    }
+
+    // Strictly guarantee Guest always has a living Team Green ('enemy') unit selected
+    const curSel = this.input.selectedUnit;
+    if (
+      !curSel ||
+      !curSel.isAlive ||
+      curSel.team !== 'enemy' ||
+      !this.enemyUnits.includes(curSel)
+    ) {
+      const nextGreen =
+        this.enemyUnits.find(u => u.isAlive && !u.isBot) ||
+        this.enemyUnits.find(u => u.isAlive) ||
+        null;
+      this.input.selectedUnit = nextGreen;
+      if (nextGreen) {
+        this.sendGuestInputPacket();
+      }
     }
 
     // Synchronize obstacles
@@ -801,7 +913,8 @@ export class Game {
         0,
         sbData.ownerTeam,
         1.0,
-        sbData.isMega
+        sbData.isMega ?? false,
+        sbData.isHighArc ?? false
       );
       sb.cx = sbData.cx;
       sb.cy = sbData.cy;
@@ -851,6 +964,10 @@ export class Game {
     this.placementTimer = 10.0;
     this.hostReady = false;
     this.guestReady = false;
+    this.latestGuestInput = null;
+    this.guestPendingShoot = false;
+    this.guestWasAiming = false;
+    this.guestShotCooldown = 0;
     this.input.matchPhase = 'placement';
     this.input.cancelPlacementDrag();
 
@@ -1170,6 +1287,17 @@ export class Game {
       this.input.allowedTeam = 'player';
       const humanRed = this.playerUnits.find(u => !u.isBot) || this.playerUnits[0];
       this.input.selectedUnit = humanRed;
+
+      // If Host is in a P2P match, ensure Guest owns a living Green unit
+      if (this.network.isConnected && this.network.isHost) {
+        const guestGreen = this.enemyUnits.find(u => u.isAlive && !u.isBot) || this.enemyUnits.find(u => u.isAlive) || null;
+        if (guestGreen) {
+          this.guestControlledUnitId = guestGreen.id;
+          for (const eu of this.enemyUnits) {
+            eu.isBot = eu !== guestGreen;
+          }
+        }
+      }
     }
 
     this.updateHUD();
@@ -1415,52 +1543,154 @@ export class Game {
       return;
     }
 
-    // 2c. Direct WASD / Arrow Keyboard Movement for Player-Controlled Unit
-    const controlled = this.input.selectedUnit;
-    if (controlled && controlled.isAlive && controlled.canAct) {
-      const moveVec = this.input.getMoveVector();
-      if (moveVec.x !== 0 || moveVec.y !== 0) {
-        const moveScale = controlled.state === UnitState.Charging ? 0.68 : 1.0;
-        const stepDist = Math.max(16, controlled.speed * moveScale * 0.14);
-        const tx = Math.max(20, Math.min(this.width - 20, controlled.x + moveVec.x * stepDist));
-        const ty = Math.max(20, Math.min(this.height - 20, controlled.y + moveVec.y * stepDist));
+    // 2c. Direct WASD / Arrow Keyboard Movement & P2P Guest Input Routing
+    if (this.guestShotCooldown > 0) {
+      this.guestShotCooldown = Math.max(0, this.guestShotCooldown - dt);
+    }
 
-        if (controlled.state !== UnitState.Charging) {
-          controlled.moveTo(tx, ty);
-        } else {
-          // Smooth sidestep while charging RMB throw
-          controlled.x = Math.max(20, Math.min(this.width - 20, controlled.x + moveVec.x * controlled.speed * moveScale * dt));
-          controlled.y = Math.max(20, Math.min(this.height - 20, controlled.y + moveVec.y * controlled.speed * moveScale * dt));
+    if (this.network.isConnected && !this.network.isHost) {
+      // Guest client: continuously stream unified GUEST_INPUT (WASD + mouse aim + LMB/RMB) to Host at ~30Hz
+      const controlled = this.input.selectedUnit;
+      if (controlled && controlled.isAlive && controlled.team === 'enemy' && controlled.canAct) {
+        if (this.input.isChargingRMB) {
+          controlled.facing = this.input.mousePos.x >= controlled.x ? 1 : -1;
+        }
+      }
+      this.guestInputSendTimer += dt;
+      if (this.guestInputSendTimer >= 0.033) {
+        this.guestInputSendTimer = 0;
+        this.sendGuestInputPacket();
+      }
+    } else {
+      // Host / Solo: directly drive Team Red ('player') controlled unit via WASD / Arrow Keys
+      const controlled = this.input.selectedUnit;
+      if (controlled && controlled.isAlive && controlled.team === 'player' && controlled.canAct) {
+        const moveVec = this.input.getMoveVector();
+        if (moveVec.x !== 0 || moveVec.y !== 0) {
+          const moveScale = controlled.state === UnitState.Charging ? 0.68 : 1.0;
+          const stepDist = Math.max(16, controlled.speed * moveScale * 0.14);
+          const tx = Math.max(20, Math.min(this.width - 20, controlled.x + moveVec.x * stepDist));
+          const ty = Math.max(20, Math.min(this.height - 20, controlled.y + moveVec.y * stepDist));
+
+          if (controlled.state !== UnitState.Charging) {
+            controlled.moveTo(tx, ty);
+          } else {
+            // Smooth sidestep while charging RMB throw
+            controlled.x = Math.max(20, Math.min(this.width - 20, controlled.x + moveVec.x * controlled.speed * moveScale * dt));
+            controlled.y = Math.max(20, Math.min(this.height - 20, controlled.y + moveVec.y * controlled.speed * moveScale * dt));
+            controlled.targetX = controlled.x;
+            controlled.targetY = controlled.y;
+            controlled.walkAnim += dt;
+          }
+        } else if (controlled.state === UnitState.Moving && !controlled.isBot) {
+          // Stop cleanly when WASD / Arrow keys are released
           controlled.targetX = controlled.x;
           controlled.targetY = controlled.y;
-          controlled.walkAnim += dt;
-        }
-
-        if (this.network.isConnected && !this.network.isHost) {
-          this.guestMoveSyncTimer += dt;
-          if (this.guestMoveSyncTimer >= 0.05) {
-            this.guestMoveSyncTimer = 0;
-            this.network.send({
-              type: 'INPUT_MOVE',
-              unitId: controlled.id,
-              tx,
-              ty
-            });
+          if (!controlled.onIce) {
+            controlled.vx = 0;
+            controlled.vy = 0;
+            controlled.state = UnitState.Idle;
           }
-        }
-      } else if (controlled.state === UnitState.Moving && !controlled.isBot) {
-        // Stop cleanly when WASD / Arrow keys are released
-        controlled.targetX = controlled.x;
-        controlled.targetY = controlled.y;
-        if (!controlled.onIce) {
-          controlled.vx = 0;
-          controlled.vy = 0;
-          controlled.state = UnitState.Idle;
         }
       }
     }
 
     if (isAuthoritative) {
+      // 2d. Authoritative Host Processing of Remote Guest P2P Input (strictly Team Green 'enemy')
+      if (this.network.isConnected && this.network.isHost && this.latestGuestInput) {
+        const gInput = this.latestGuestInput;
+        let guestUnit: Unit | null = null;
+        if (gInput.selectedUnitId !== null) {
+          guestUnit = this.enemyUnits.find(u => u.id === gInput.selectedUnitId && u.isAlive) || null;
+        }
+        if (!guestUnit && this.guestControlledUnitId !== null) {
+          guestUnit = this.enemyUnits.find(u => u.id === this.guestControlledUnitId && u.isAlive) || null;
+        }
+        if (!guestUnit) {
+          guestUnit = this.enemyUnits.find(u => u.isAlive) || null;
+        }
+
+        if (guestUnit) {
+          this.guestControlledUnitId = guestUnit.id;
+          for (const eu of this.enemyUnits) {
+            eu.isBot = eu !== guestUnit;
+            if (eu.isBot) eu.difficulty = this.difficulty;
+          }
+
+          if (guestUnit.isAlive && guestUnit.canAct) {
+            // Movement from Guest WASD / Arrow keys
+            let gdx = 0;
+            let gdy = 0;
+            if (gInput.keys.left) gdx -= 1;
+            if (gInput.keys.right) gdx += 1;
+            if (gInput.keys.up) gdy -= 1;
+            if (gInput.keys.down) gdy += 1;
+            if (gdx !== 0 && gdy !== 0) {
+              const inv = 1 / Math.SQRT2;
+              gdx *= inv;
+              gdy *= inv;
+            }
+
+            if (gdx !== 0 || gdy !== 0) {
+              const moveScale = guestUnit.state === UnitState.Charging ? 0.68 : 1.0;
+              const stepDist = Math.max(16, guestUnit.speed * moveScale * 0.14);
+              const tx = Math.max(20, Math.min(this.width - 20, guestUnit.x + gdx * stepDist));
+              const ty = Math.max(20, Math.min(this.height - 20, guestUnit.y + gdy * stepDist));
+
+              if (guestUnit.state !== UnitState.Charging) {
+                guestUnit.moveTo(tx, ty);
+              } else {
+                guestUnit.x = Math.max(20, Math.min(this.width - 20, guestUnit.x + gdx * guestUnit.speed * moveScale * dt));
+                guestUnit.y = Math.max(20, Math.min(this.height - 20, guestUnit.y + gdy * guestUnit.speed * moveScale * dt));
+                guestUnit.targetX = guestUnit.x;
+                guestUnit.targetY = guestUnit.y;
+                guestUnit.walkAnim += dt;
+              }
+            } else if (guestUnit.state === UnitState.Moving && !guestUnit.isBot) {
+              guestUnit.targetX = guestUnit.x;
+              guestUnit.targetY = guestUnit.y;
+              if (!guestUnit.onIce) {
+                guestUnit.vx = 0;
+                guestUnit.vy = 0;
+                guestUnit.state = UnitState.Idle;
+              }
+            }
+
+            // LMB Instant Quick-Throw from Guest
+            if (this.guestPendingShoot) {
+              this.guestPendingShoot = false;
+              if (this.guestShotCooldown <= 0) {
+                this.guestShotCooldown = 0.30;
+                guestUnit.facing = gInput.aim.x >= guestUnit.x ? 1 : -1;
+                this.executeThrow(guestUnit, gInput.aim.x, gInput.aim.y, 0.55, guestUnit.activePowerup, false);
+              }
+            }
+
+            // RMB Hold-to-Charge & Release High-Arc Throw from Guest
+            if (gInput.aim.isAiming) {
+              if (!this.guestWasAiming || guestUnit.state !== UnitState.Charging) {
+                guestUnit.startCharge({ x: gInput.aim.x, y: gInput.aim.y });
+              } else {
+                guestUnit.updateCharge({ x: gInput.aim.x, y: gInput.aim.y }, dt);
+              }
+              this.guestWasAiming = true;
+            } else if (this.guestWasAiming) {
+              this.guestWasAiming = false;
+              const release = guestUnit.releaseCharge();
+              if (release) {
+                this.executeThrow(guestUnit, gInput.aim.x, gInput.aim.y, release.power, release.powerup, true);
+              }
+            }
+          } else {
+            this.guestWasAiming = false;
+            this.guestPendingShoot = false;
+          }
+        } else {
+          this.guestWasAiming = false;
+          this.guestPendingShoot = false;
+        }
+      }
+
       const iceBounds = this.currentMap.hasIce ? this.currentMap.iceBounds : undefined;
 
       // 3. Update Units
@@ -2474,9 +2704,11 @@ export class Game {
     }
 
     // 6b. Living units Y-sorted
+    // Strict visibility rule: ONLY render the "ТИ" badge & control halo on the local player's own controlled unit
+    const myLocalTeam = this.getLocalTeam();
     const allUnits = [...this.playerUnits, ...this.enemyUnits].sort((a, b) => a.y - b.y);
     for (const u of allUnits) {
-      const isSelected = u === this.input.selectedUnit;
+      const isSelected = u === this.input.selectedUnit && u.team === myLocalTeam;
       this.assets.drawUnit(
         ctx,
         {
@@ -2514,6 +2746,7 @@ export class Game {
     // 7. Visual Aiming Indicator Preview
     if (
       this.input.selectedUnit &&
+      this.input.selectedUnit.team === myLocalTeam &&
       this.input.selectedUnit.state === UnitState.Charging &&
       this.input.selectedUnit.aimTarget
     ) {

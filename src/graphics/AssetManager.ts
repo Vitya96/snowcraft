@@ -668,36 +668,45 @@ export class AssetManager {
       ctx.rotate(u.facing * Math.PI * 0.45);
     }
 
-    // 1. Controlled Unit Distinct Visual Indicator (Glowing Ring + Floating Pointer Arrow)
+    // 1. High-Visibility Controlled Unit Base Halo (Pulsing Radial Shadow + Luminous Ring)
     if (isSelected && !isKnockedOut) {
-      const pulse = 0.85 + Math.sin(Date.now() * 0.007) * 0.15;
-      const bobArrow = Math.sin(Date.now() * 0.008) * 3;
+      const now = Date.now();
+      const pulse = 0.84 + Math.sin(now * 0.008) * 0.16;
+      const ringScale = 1 + Math.sin(now * 0.008) * 0.07;
+      const isRedTeam = u.team === 'player';
+
       ctx.save();
 
-      // Soft outer radiant glow beneath feet
-      ctx.fillStyle = `rgba(56, 189, 248, ${0.22 * pulse})`;
+      // Soft radial ambient halo on the snow beneath feet
+      const haloGrad = ctx.createRadialGradient(0, 16, 4, 0, 16, 28 * ringScale);
+      if (isRedTeam) {
+        haloGrad.addColorStop(0, 'rgba(255, 215, 0, 0.6)');
+        haloGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.35)');
+        haloGrad.addColorStop(1, 'rgba(255, 215, 0, 0)');
+      } else {
+        haloGrad.addColorStop(0, 'rgba(0, 255, 200, 0.7)');
+        haloGrad.addColorStop(0.55, 'rgba(132, 255, 92, 0.35)');
+        haloGrad.addColorStop(1, 'rgba(0, 255, 200, 0)');
+      }
+      ctx.fillStyle = haloGrad;
       ctx.beginPath();
-      ctx.ellipse(0, 16, 22, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 16, 27 * ringScale, 12.5 * ringScale, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Crisp luminous cyan-gold control ring
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.6;
+      // Animated pulsing outer ring
+      ctx.globalAlpha = 0.65 * pulse;
+      ctx.strokeStyle = isRedTeam ? '#38bdf8' : '#84ff5c';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.ellipse(0, 16, 18.5, 8.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 16, 22 * ringScale, 10 * ringScale, 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Bouncing pointer arrow above head
-      const ay = -46 + bobArrow;
-      ctx.fillStyle = '#facc15';
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 1.4;
+      // Crisp inner glowing ring
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = isRedTeam ? '#FFD700' : '#00FFC8';
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.moveTo(0, ay + 7);
-      ctx.lineTo(-6, ay - 2);
-      ctx.lineTo(6, ay - 2);
-      ctx.closePath();
-      ctx.fill();
+      ctx.ellipse(0, 16, 18, 8, 0, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.restore();
@@ -1126,6 +1135,49 @@ export class AssetManager {
       ctx.fillRect(-2, -14, 4, 18);
       ctx.fillStyle = '#94a3b8';
       ctx.fillRect(-7, -18, 14, 6);
+      ctx.restore();
+    }
+
+    // 11c. High-Visibility Overhead Pointer Arrow + "ТИ" Pill Badge (local controlled unit ONLY)
+    if (isSelected && !isKnockedOut) {
+      const bob = Math.sin(Date.now() * 0.0085) * 3.2;
+      const isRedTeam = u.team === 'player';
+      const tipY = (archetypeRole === 'sniper' ? -44 : -39) + bob;
+
+      ctx.save();
+
+      // Crisp downward pointer triangle just above the pom-pom hat
+      ctx.fillStyle = isRedTeam ? '#FFD700' : '#00FFC8';
+      ctx.strokeStyle = isRedTeam ? '#7C2D12' : '#064E3B';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, tipY);
+      ctx.lineTo(-6.5, tipY - 8.5);
+      ctx.lineTo(6.5, tipY - 8.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Compact rounded "ТИ" pill badge directly above the arrow
+      const pillW = 30;
+      const pillH = 15;
+      const pillX = -pillW / 2;
+      const pillY = tipY - 25.5;
+
+      ctx.fillStyle = isRedTeam ? 'rgba(201, 48, 48, 0.94)' : 'rgba(20, 128, 72, 0.94)';
+      ctx.strokeStyle = isRedTeam ? '#FFD700' : '#00FFC8';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 7.5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '900 9.5px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ТИ', 0, pillY + pillH / 2 + 0.5);
+
       ctx.restore();
     }
 

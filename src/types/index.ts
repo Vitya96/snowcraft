@@ -179,10 +179,25 @@ export interface GameStateSync {
   avalanche?: AvalancheSyncData;
 }
 
+export interface GuestInputKeys {
+  up: boolean;
+  down: boolean;
+  left: boolean;
+  right: boolean;
+}
+
+export interface GuestInputAim {
+  x: number;
+  y: number;
+  isAiming: boolean;
+  isShooting: boolean;
+}
+
 export type NetworkMessage =
   | { type: 'LOBBY_UPDATE'; roomCode: string; mode: GameMode; difficulty: AIDifficulty; mapId: number; guestConnected: boolean }
   | { type: 'START_MATCH'; mode: GameMode; difficulty: AIDifficulty; mapId: number }
   | { type: 'STATE_SYNC'; state: GameStateSync }
+  | { type: 'GUEST_INPUT'; selectedUnitId: number | null; keys: GuestInputKeys; aim: GuestInputAim }
   | { type: 'INPUT_MOVE'; unitId: number; tx: number; ty: number }
   | { type: 'INPUT_PLACE_UNIT'; unitId: number; x: number; y: number }
   | { type: 'INPUT_SELECT_UNIT'; unitId: number }

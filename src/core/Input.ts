@@ -3,7 +3,7 @@
 // Placement-Phase-only unit repositioning, LMB instant flat quick-throw,
 // and RMB hold-to-charge high-arc throw (with contextmenu prevention).
 
-import { MatchPhase, Vector2D } from '../types';
+import { GuestInputKeys, MatchPhase, Vector2D } from '../types';
 import { Unit } from '../entities/Unit';
 
 export class InputHandler {
@@ -125,13 +125,23 @@ export class InputHandler {
     });
   }
 
+  public getKeyState(): GuestInputKeys {
+    return {
+      up: this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp'),
+      down: this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown'),
+      left: this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft'),
+      right: this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')
+    };
+  }
+
   public getMoveVector(): Vector2D {
+    const k = this.getKeyState();
     let dx = 0;
     let dy = 0;
-    if (this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft')) dx -= 1;
-    if (this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')) dx += 1;
-    if (this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp')) dy -= 1;
-    if (this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown')) dy += 1;
+    if (k.left) dx -= 1;
+    if (k.right) dx += 1;
+    if (k.up) dy -= 1;
+    if (k.down) dy += 1;
 
     if (dx !== 0 && dy !== 0) {
       const inv = 1 / Math.SQRT2;

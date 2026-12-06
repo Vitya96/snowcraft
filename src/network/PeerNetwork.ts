@@ -1,9 +1,12 @@
 // === PEERJS WEBRTC P2P SERVERLESS NETWORKING ===
-// Allows 100% static hosting on Vercel/GitHub Pages with zero backend servers.
-// Host acts as authoritative simulation peer; Guest sends inputs & receives world state.
+// Allows 100% static hosting on GitHub Pages with zero backend servers.
+// Host acts as authoritative simulation peer (Team Red);
+// Guest sends continuous GUEST_INPUT packets (Team Green) & receives authoritative STATE_SYNC.
 
 import Peer, { DataConnection } from 'peerjs';
 import { NetworkMessage } from '../types';
+
+export type ConnectionRole = 'host' | 'guest';
 
 export class PeerNetwork {
   private peer: Peer | null = null;
@@ -14,11 +17,42 @@ export class PeerNetwork {
   public isConnected: boolean = false;
 
   public onMessage?: (msg: NetworkMessage) => void;
-  public onConnected?: (role: 'host' | 'guest') => void;
-  public onDisconnected?: () => void;
-  public onError?: (err: string) => void;
+
+  // Multi-subscriber event lists so Game and UI (main.ts) never overwrite each other
+  private connectedListeners: Array<(role: ConnectionRole) => void> = [];
+  private disconnectedListeners: Array<() => void> = [];
+  private errorListeners: Array<(err: string) => void> = [];
+
+  // Backward-compatible property setters that register listeners cleanly
+  public set onConnected(fn: ((role: ConnectionRole) => void) | undefined) {
+    if (fn) this.connectedListeners.push(fn);
+  }
+  public set onDisconnected(fn: (() => void) | undefined) {
+    if (fn) this.disconnectedListeners.push(fn);
+  }
+  public set onError(fn: ((err: string) => void) | undefined) {
+    if (fn) this.errorListeners.push(fn);
+  }
 
   constructor() {}
+
+  private emitConnected(role: ConnectionRole): void {
+    for (const fn of this.connectedListeners) {
+      try { fn(role); } catch (e) { console.error('[PeerJS] onConnected handler error:', e); }
+    }
+  }
+
+  private emitDisconnected(): void {
+    for (const fn of this.disconnectedListeners) {
+      try { fn(); } catch (e) { console.error('[PeerJS] onDisconnected handler error:', e); }
+    }
+  }
+
+  private emitError(msg: string): void {
+    for (const fn of this.errorListeners) {
+      try { fn(msg); } catch (e) { console.error('[PeerJS] onError handler error:', e); }
+    }
+  }
 
   /**
    * Generates a 5-character readable room code
@@ -33,7 +67,7 @@ export class PeerNetwork {
   }
 
   /**
-   * Host creates a room with short code
+   * Host creates a room with short code (strictly Team Red)
    */
   public createRoom(onReady: (code: string) => void): void {
     this.disconnect();
@@ -42,9 +76,7 @@ export class PeerNetwork {
     this.roomCode = code;
 
     const peerId = `snowcraft-v1-${code.toLowerCase()}`;
-    this.peer = new Peer(peerId, {
-      debug: 1
-    });
+    this.peer = new Peer(peerId, { debug: 1 });
 
     this.peer.on('open', (id) => {
       console.log('[PeerJS] Host room open with ID:', id);
@@ -52,26 +84,41 @@ export class PeerNetwork {
     });
 
     this.peer.on('connection', (connection) => {
-      console.log('[PeerJS] Guest connected to Host');
+      console.log('[PeerJS] Incoming guest connection...');
+      // Close any stale previous connection cleanly
+      if (this.conn && this.conn !== connection) {
+        try { this.conn.close(); } catch (_) {}
+      }
       this.conn = connection;
-      this.setupConnectionHandlers(this.conn);
-      this.isConnected = true;
-      this.onConnected?.('host');
+      this.setupConnectionHandlers(connection, 'host');
+    });
+
+    this.peer.on('disconnected', () => {
+      console.warn('[PeerJS] Host disconnected from signaling server; attempting reconnect...');
+      if (this.peer && !this.peer.destroyed) {
+        try { this.peer.reconnect(); } catch (_) {}
+      }
+    });
+
+    this.peer.on('close', () => {
+      if (this.isConnected) {
+        this.isConnected = false;
+        this.emitDisconnected();
+      }
     });
 
     this.peer.on('error', (err) => {
       console.error('[PeerJS] Host error:', err);
       if (err.type === 'unavailable-id') {
-        // Retry with a fresh code if collision
         this.createRoom(onReady);
       } else {
-        this.onError?.(err.message || 'Host network error');
+        this.emitError(err.message || 'Host network error');
       }
     });
   }
 
   /**
-   * Guest joins an existing room by code
+   * Guest joins an existing room by code (strictly Team Green)
    */
   public joinRoom(code: string, onSuccess: () => void): void {
     this.disconnect();
@@ -79,26 +126,31 @@ export class PeerNetwork {
     const cleanCode = code.trim().toUpperCase();
     this.roomCode = cleanCode;
 
-    this.peer = new Peer({
-      debug: 1
-    });
+    this.peer = new Peer({ debug: 1 });
 
     this.peer.on('open', () => {
       const hostPeerId = `snowcraft-v1-${cleanCode.toLowerCase()}`;
-      console.log('[PeerJS] Connecting to host:', hostPeerId);
+      console.log('[PeerJS] Guest connecting to host:', hostPeerId);
       const connection = this.peer!.connect(hostPeerId, {
         reliable: true
       });
 
       this.conn = connection;
-      this.setupConnectionHandlers(this.conn);
+      this.setupConnectionHandlers(connection, 'guest', onSuccess);
+    });
 
-      this.conn.on('open', () => {
-        console.log('[PeerJS] Connected to Host DataChannel successfully!');
-        this.isConnected = true;
-        this.onConnected?.('guest');
-        onSuccess();
-      });
+    this.peer.on('disconnected', () => {
+      console.warn('[PeerJS] Guest disconnected from signaling server; attempting reconnect...');
+      if (this.peer && !this.peer.destroyed) {
+        try { this.peer.reconnect(); } catch (_) {}
+      }
+    });
+
+    this.peer.on('close', () => {
+      if (this.isConnected) {
+        this.isConnected = false;
+        this.emitDisconnected();
+      }
     });
 
     this.peer.on('error', (err) => {
@@ -107,26 +159,62 @@ export class PeerNetwork {
       if (err.type === 'peer-unavailable') {
         userMsg = 'Room code not found. Check the code or ensure Host is active.';
       }
-      this.onError?.(userMsg);
+      this.emitError(userMsg);
     });
   }
 
-  private setupConnectionHandlers(conn: DataConnection): void {
+  private setupConnectionHandlers(
+    conn: DataConnection,
+    role: ConnectionRole,
+    onOpenExtra?: () => void
+  ): void {
+    const handleOpen = () => {
+      if (this.conn !== conn) return;
+      console.log(`[PeerJS] DataChannel OPEN (${role})`);
+      this.isConnected = true;
+      this.emitConnected(role);
+      onOpenExtra?.();
+    };
+
+    if (conn.open) {
+      handleOpen();
+    } else {
+      conn.on('open', handleOpen);
+    }
+
     conn.on('data', (data) => {
-      if (this.onMessage && data) {
+      if (this.conn !== conn) return;
+      if (this.onMessage && data && typeof data === 'object') {
         this.onMessage(data as NetworkMessage);
       }
     });
 
     conn.on('close', () => {
-      console.log('[PeerJS] Connection closed');
+      if (this.conn !== conn) return;
+      console.log(`[PeerJS] DataChannel closed (${role})`);
       this.isConnected = false;
-      this.onDisconnected?.();
+      this.conn = null;
+      this.emitDisconnected();
     });
 
     conn.on('error', (err) => {
-      console.error('[PeerJS] Connection error:', err);
-      this.onError?.(err.message || 'Peer connection error');
+      if (this.conn !== conn) return;
+      console.error(`[PeerJS] DataChannel error (${role}):`, err);
+      this.isConnected = false;
+      this.emitError(err.message || 'Peer connection error');
+      this.emitDisconnected();
+    });
+
+    // Monitor ICE connection drops so silent drops are surfaced immediately
+    conn.on('iceStateChanged', (iceState) => {
+      if (this.conn !== conn) return;
+      if (iceState === 'failed' || iceState === 'disconnected' || iceState === 'closed') {
+        console.warn(`[PeerJS] ICE state changed to ${iceState} (${role})`);
+        if (iceState === 'failed' || iceState === 'closed') {
+          this.isConnected = false;
+          this.emitDisconnected();
+        }
+      }
     });
   }
 
@@ -141,16 +229,22 @@ export class PeerNetwork {
   }
 
   public disconnect(): void {
+    const wasConnected = this.isConnected;
     if (this.conn) {
-      try { this.conn.close(); } catch (_) {}
+      const oldConn = this.conn;
       this.conn = null;
+      try { oldConn.close(); } catch (_) {}
     }
     if (this.peer) {
-      try { this.peer.destroy(); } catch (_) {}
+      const oldPeer = this.peer;
       this.peer = null;
+      try { oldPeer.destroy(); } catch (_) {}
     }
     this.isConnected = false;
     this.roomCode = null;
     this.isHost = false;
+    if (wasConnected) {
+      this.emitDisconnected();
+    }
   }
 }

@@ -149,6 +149,10 @@ function bootstrapGame(): void {
   const restartBtn = document.getElementById('restartBtn');
   if (restartBtn) {
     restartBtn.addEventListener('click', () => {
+      if (game.network.isConnected && !game.network.isHost) {
+        game.network.send({ type: 'RESTART_MATCH' });
+        return;
+      }
       game.resetGame();
       if (game.network.isConnected && game.network.isHost) {
         game.network.send({ type: 'RESTART_MATCH' });
@@ -160,6 +164,10 @@ function bootstrapGame(): void {
   const bannerActionBtn = document.getElementById('bannerActionBtn');
   if (bannerActionBtn) {
     bannerActionBtn.addEventListener('click', () => {
+      if (game.network.isConnected && !game.network.isHost) {
+        game.network.send({ type: 'RESTART_MATCH' });
+        return;
+      }
       game.resetGame();
       if (game.network.isConnected && game.network.isHost) {
         game.network.send({ type: 'RESTART_MATCH' });
