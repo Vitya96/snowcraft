@@ -126,6 +126,64 @@ export interface UnitSyncData {
   isTripped?: boolean;
   flightZ?: number;
   flightAngle?: number;
+  // Defensive & Tactical States
+  isShielding?: boolean;
+  shieldAimAngle?: number;
+  sledShieldHp?: number;
+  sledShieldCooldown?: number;
+  buildWallProgress?: number; // 0..1 while digging wall (C)
+  isDisguised?: boolean;
+  disguisedSnowmanId?: number | null;
+  isSlipping?: boolean;
+  frostBlindTimer?: number;
+  hasEarmuffBuff?: boolean;
+  boulderCooldown?: number;
+  icePatchCooldown?: number;
+  thermosCooldown?: number;
+}
+
+export interface PlayerSnowWall {
+  id: number;
+  team: Team;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+}
+
+export interface SlipperyIcePatch {
+  id: number;
+  team: Team;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface HollowSnowman {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  occupantId: number | null;
+  occupantTeam: Team | null;
+}
+
+export interface IceBoulderData {
+  id: number;
+  ownerTeam: Team;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  angle: number;
+  life: number;
+  dead: boolean;
 }
 
 export interface SnowDriftZone {
@@ -173,6 +231,7 @@ export interface CampfireData {
   life: number;
   maxLife: number;
   radius: number;
+  isPermanent?: boolean;
 }
 
 export interface SnowballSyncData {
@@ -185,6 +244,7 @@ export interface SnowballSyncData {
   ownerTeam: Team;
   isMega?: boolean;
   isHighArc?: boolean;
+  isSlush?: boolean;
 }
 
 export interface ObstacleSyncData {
@@ -238,6 +298,21 @@ export interface GameStateSync {
   campfires?: CampfireData[];
   catapults?: SnowCatapultData[];
   snowDrifts?: SnowDriftZone[];
+  // Defensive Structures, Ice Patches, Snowmen & Boulders
+  playerWalls?: PlayerSnowWall[];
+  icePatches?: SlipperyIcePatch[];
+  hollowSnowmen?: HollowSnowman[];
+  iceBoulders?: IceBoulderData[];
+}
+
+export interface GuestAbilityInputs {
+  shield: boolean;
+  buildWall: boolean;
+  icePatch: boolean;
+  disguise: boolean;
+  boulder: boolean;
+  thermos: boolean;
+  burstShot: boolean;
 }
 
 export interface GuestInputKeys {
@@ -258,7 +333,7 @@ export type NetworkMessage =
   | { type: 'LOBBY_UPDATE'; roomCode: string; mode: GameMode; difficulty: AIDifficulty; mapId: number; guestConnected: boolean }
   | { type: 'START_MATCH'; mode: GameMode; difficulty: AIDifficulty; mapId: number }
   | { type: 'STATE_SYNC'; state: GameStateSync }
-  | { type: 'GUEST_INPUT'; selectedUnitId: number | null; keys: GuestInputKeys; aim: GuestInputAim }
+  | { type: 'GUEST_INPUT'; selectedUnitId: number | null; keys: GuestInputKeys; aim: GuestInputAim; abilities?: GuestAbilityInputs }
   | { type: 'INPUT_MOVE'; unitId: number; tx: number; ty: number }
   | { type: 'INPUT_PLACE_UNIT'; unitId: number; x: number; y: number }
   | { type: 'INPUT_SELECT_UNIT'; unitId: number }

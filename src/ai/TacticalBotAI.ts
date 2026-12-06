@@ -213,9 +213,11 @@ export class TacticalBotAI {
     barriers: SnowBarrier[] = [],
     nests: MachineGunNest[] = [],
     allies: Unit[] = [],
-    onMedicHeal?: (medic: Unit, targetX: number, targetY: number, deployCampfire: boolean) => void
+    onMedicHeal?: (medic: Unit, targetX: number, targetY: number) => void,
+    onMedicIcePatch?: (medic: Unit) => void
   ): void {
-    const aliveTargets = enemyUnits.filter(u => u.isAlive);
+    // Disguised enemies hiding inside hollow snowmen are completely hidden from line-of-sight!
+    const aliveTargets = enemyUnits.filter(u => u.isAlive && !u.isDisguised);
     if (aliveTargets.length === 0) return;
 
     const params = DIFFICULTY_CONFIG[this.difficulty];
@@ -256,8 +258,17 @@ export class TacticalBotAI {
         return;
       }
 
-      // 3c. Combat Medic AI: Approach wounded/crawling teammates & toss hot thermoses / campfires
+      // 3c. Combat Medic AI: Approach wounded/crawling teammates & toss hot thermoses (+35 HP + Earmuff shield)
+      // Also drops defensive Slippery Ice Patches when enemies push close!
       if (ctx.role === 'medic' && onMedicHeal) {
+        if (onMedicIcePatch && bot.icePatchCooldown <= 0) {
+          const closeEnemy = aliveTargets.find(e => Math.hypot(e.x - bot.x, e.y - bot.y) < 210);
+          if (closeEnemy) {
+            bot.icePatchCooldown = 11.0;
+            onMedicIcePatch(bot);
+          }
+        }
+
         const friendlySquad = (allies.length > 0 ? allies : bots).filter(a => a.isAlive && a.team === bot.team);
         const wounded = friendlySquad
           .filter(a => a.id !== bot.id && a.hp < a.maxHp * 0.92)
@@ -272,20 +283,16 @@ export class TacticalBotAI {
           ctx.state = 'HEAL_ALLY';
 
           if (dist > 255) {
-            // Move swiftly toward the wounded/crawling teammate
             bot.moveTo(
               patient.x + (bot.team === 'player' ? -60 : 60),
               patient.y
             );
           } else {
-            // Within thermos throwing range!
             bot.facing = patient.x >= bot.x ? 1 : -1;
             if (bot.medicHealCooldown <= 0) {
-              const shouldCampfire = bot.medicCampfireCooldown <= 0 && (patient.isCrawling || patient.hp < patient.maxHp * 0.55);
-              bot.medicHealCooldown = 2.6;
-              if (shouldCampfire) bot.medicCampfireCooldown = 14.0;
-              onMedicHeal(bot, patient.x, patient.y, shouldCampfire);
-              bot.say(shouldCampfire ? '🔥 Чай і багаття!' : '☕ Гарячий чай!', 1.4);
+              bot.medicHealCooldown = 2.8;
+              onMedicHeal(bot, patient.x, patient.y);
+              bot.say('☕ Гарячий термос!', 1.3);
             } else if (dist > 140) {
               bot.moveTo(patient.x + (bot.team === 'player' ? -45 : 45), patient.y);
             }

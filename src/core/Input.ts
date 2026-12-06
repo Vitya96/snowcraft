@@ -1,7 +1,8 @@
 // === INPUT CONTROLLER ===
-// Direct WASD / Arrow keyboard movement, Tab/Space unit cycling,
-// Placement-Phase-only unit repositioning, LMB instant flat quick-throw,
-// and RMB hold-to-charge high-arc throw (with contextmenu prevention).
+// Direct WASD / Arrow movement, Tab unit cycling,
+// Space/Shift hold for Ice/Sled Shield, C (Snow Wall), X (Slippery Ice), E (Snowman Disguise),
+// Q (Heavy Ice Boulder), F (Medic Thermos), LMB single/triple-click shotgun spray,
+// and RMB hold-to-charge Parabolic Mortar Throw (with contextmenu prevention).
 
 import { GuestInputKeys, MatchPhase, Vector2D } from '../types';
 import { Unit } from '../entities/Unit';
@@ -13,13 +14,14 @@ export class InputHandler {
   public allowedTeam: 'player' | 'enemy' = 'player';
   public matchPhase: MatchPhase = 'placement';
 
-  // Keyboard movement state
-  private pressedKeys: Set<string> = new Set();
+  // Keyboard state
+  public pressedKeys: Set<string> = new Set();
 
   // Mouse states
   public isChargingRMB: boolean = false;
   public placementDragUnit: Unit | null = null;
   private quickThrowCooldown: number = 0;
+  private lmbClickTimestamps: number[] = [];
 
   // Callbacks
   public onCanvasDown?: (pos: Vector2D, button: number) => boolean;
@@ -27,9 +29,17 @@ export class InputHandler {
   public onCycleUnit?: () => void;
   public onPlaceUnit?: (unit: Unit, x: number, y: number) => void;
   public onQuickThrow?: (unit: Unit, targetPos: Vector2D) => void;
+  public onBurstThrow?: (unit: Unit, targetPos: Vector2D) => void;
   public onStartCharge?: (unit: Unit, aimPos: Vector2D) => void;
   public onUpdateCharge?: (unit: Unit, aimPos: Vector2D, dt: number) => void;
   public onReleaseThrow?: (unit: Unit) => void;
+
+  // Tactical Ability Callbacks
+  public onBuildWall?: () => void;
+  public onIcePatch?: () => void;
+  public onToggleDisguise?: () => void;
+  public onIceBoulder?: () => void;
+  public onMedicThermos?: (targetPos?: Vector2D) => void;
 
   // Unit hit-test callback provided by Game
   public getUnitAtPos?: (pos: Vector2D) => Unit | null;
@@ -72,7 +82,7 @@ export class InputHandler {
     window.addEventListener('mousemove', (e) => this.handleMouseMove(e.clientX, e.clientY));
     window.addEventListener('mouseup', (e) => this.handleMouseUp(e.button));
 
-    // Keyboard controls: WASD, Arrows, Tab/Space unit switching
+    // Keyboard controls: WASD, Arrows, Tab cycle, Space/Shift shield, C/X/E/Q/F abilities
     window.addEventListener('keydown', (e) => {
       if (this.isTypingInField(e.target)) return;
 
@@ -86,11 +96,36 @@ export class InputHandler {
         return;
       }
 
-      if (code === 'Tab' || code === 'Space') {
+      // Spacebar / Shift: Hold to raise Ice/Sled Shield
+      if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') {
         e.preventDefault();
-        if (!e.repeat) {
-          this.onCycleUnit?.();
-        }
+        this.pressedKeys.add(code);
+        return;
+      }
+
+      if (code === 'Tab') {
+        e.preventDefault();
+        if (!e.repeat) this.onCycleUnit?.();
+        return;
+      }
+
+      if (e.repeat || this.matchPhase !== 'combat') return;
+
+      if (code === 'KeyC') {
+        e.preventDefault();
+        this.onBuildWall?.();
+      } else if (code === 'KeyX') {
+        e.preventDefault();
+        this.onIcePatch?.();
+      } else if (code === 'KeyE') {
+        e.preventDefault();
+        this.onToggleDisguise?.();
+      } else if (code === 'KeyQ') {
+        e.preventDefault();
+        this.onIceBoulder?.();
+      } else if (code === 'KeyF') {
+        e.preventDefault();
+        this.onMedicThermos?.();
       }
     });
 
@@ -107,7 +142,7 @@ export class InputHandler {
       }
     });
 
-    // Basic touch support (placement drag or quick-throw)
+    // Basic touch support
     c.addEventListener('touchstart', (e) => {
       e.preventDefault();
       const t = e.touches[0];
@@ -123,6 +158,14 @@ export class InputHandler {
     window.addEventListener('touchend', () => {
       this.handleMouseUp(0);
     });
+  }
+
+  public isShieldHeld(): boolean {
+    return (
+      this.pressedKeys.has('Space') ||
+      this.pressedKeys.has('ShiftLeft') ||
+      this.pressedKeys.has('ShiftRight')
+    );
   }
 
   public getKeyState(): GuestInputKeys {
@@ -155,7 +198,7 @@ export class InputHandler {
     const pos = this.toCanvasCoords(clientX, clientY);
     this.mousePos = pos;
 
-    // 1. Placement Phase: Allow clicking/dragging allied units inside valid perimeter ONLY
+    // 1. Placement Phase: click/drag reposition inside valid perimeter ONLY
     if (this.matchPhase === 'placement') {
       if (button === 0) {
         const clicked = this.getUnitAtPos?.(pos) || null;
@@ -163,7 +206,6 @@ export class InputHandler {
           this.onSelectUnit?.(clicked);
           this.placementDragUnit = clicked;
         } else if (this.selectedUnit && this.selectedUnit.isAlive) {
-          // Click to reposition selected unit inside valid zone
           this.onPlaceUnit?.(this.selectedUnit, pos.x, pos.y);
         }
       }
@@ -175,27 +217,51 @@ export class InputHandler {
       return;
     }
 
-    // 3. Right Mouse Button (ПКМ): Hold to charge high-power, high-arc throw!
+    // 3. Right Mouse Button (ПКМ): Hold to charge Parabolic Mortar Throw!
     if (button === 2) {
-      if (this.selectedUnit && this.selectedUnit.canAct) {
+      if (this.selectedUnit && this.selectedUnit.canAct && !this.selectedUnit.isShielding) {
         this.isChargingRMB = true;
         this.onStartCharge?.(this.selectedUnit, pos);
       }
       return;
     }
 
-    // 4. Left Mouse Button (ЛКМ): Select another allied unit OR instant flat quick-throw!
+    // 4. Left Mouse Button (ЛКМ):
+    //    - Click wounded ally while controlling Medic -> throw Medic Hot Thermos!
+    //    - Click another healthy ally -> switch controlled unit
+    //    - Rapid triple-click -> Shotgun burst spray of 3 slush balls!
+    //    - Single click -> Quick flat 15 HP snowball
     if (button === 0) {
       const clicked = this.getUnitAtPos?.(pos) || null;
       if (clicked && clicked.team === this.allowedTeam && clicked.isAlive && clicked !== this.selectedUnit) {
+        if (
+          (this.selectedUnit?.role === 'medic' && clicked.hp < clicked.maxHp) ||
+          clicked.isCrawling
+        ) {
+          this.onMedicThermos?.({ x: clicked.x, y: clicked.y });
+          return;
+        }
         this.onSelectUnit?.(clicked);
         return;
       }
 
-      // Instant flat quick-throw toward mouse cursor coordinates (0.4s cooldown)
-      if (this.selectedUnit && this.selectedUnit.canAct && this.quickThrowCooldown <= 0) {
-        this.quickThrowCooldown = 0.4;
-        this.onQuickThrow?.(this.selectedUnit, pos);
+      if (this.selectedUnit && this.selectedUnit.canAct) {
+        const now = performance.now();
+        this.lmbClickTimestamps = this.lmbClickTimestamps.filter((t) => now - t <= 650);
+        this.lmbClickTimestamps.push(now);
+
+        if (this.lmbClickTimestamps.length >= 3) {
+          // Triple rapid-click -> comedic shotgun spread of 3 small slush balls!
+          this.lmbClickTimestamps = [];
+          this.quickThrowCooldown = 0.52;
+          this.onBurstThrow?.(this.selectedUnit, pos);
+          return;
+        }
+
+        if (this.quickThrowCooldown <= 0) {
+          this.quickThrowCooldown = 0.22;
+          this.onQuickThrow?.(this.selectedUnit, pos);
+        }
       }
     }
   }
@@ -204,7 +270,6 @@ export class InputHandler {
     const pos = this.toCanvasCoords(clientX, clientY);
     this.mousePos = pos;
 
-    // Drag-repositioning is strictly limited to Placement Phase
     if (this.matchPhase === 'placement' && this.placementDragUnit) {
       this.onPlaceUnit?.(this.placementDragUnit, pos.x, pos.y);
       return;
@@ -242,9 +307,8 @@ export class InputHandler {
       return;
     }
 
-    // Continuously advance RMB charge power while holding right mouse button
     if (this.isChargingRMB && this.selectedUnit) {
-      if (!this.selectedUnit.canAct) {
+      if (!this.selectedUnit.canAct || this.selectedUnit.isShielding) {
         this.isChargingRMB = false;
         return;
       }

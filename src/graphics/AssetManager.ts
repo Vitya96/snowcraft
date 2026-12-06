@@ -1,7 +1,7 @@
 // === HIGH-FIDELITY ASSET & VISUAL EFFECTS MANAGER ===
 // Renders rich winter characters, obstacles, particles, abilities, speech bubbles, and maps
 
-import { UnitState, AIDifficulty, PowerUpType, AIRole, SnowDriftZone, DroppedBootItem, SnowCatapultData, ThermosSyncData, CampfireData } from '../types';
+import { UnitState, AIDifficulty, PowerUpType, AIRole, SnowDriftZone, DroppedBootItem, SnowCatapultData, ThermosSyncData, CampfireData, PlayerSnowWall, SlipperyIcePatch, HollowSnowman, IceBoulderData, Team } from '../types';
 import { Particle } from '../types';
 
 export interface UnitRenderData {
@@ -37,6 +37,14 @@ export interface UnitRenderData {
   isTripped?: boolean;
   flightZ?: number;
   flightAngle?: number;
+  // Defensive & Tactical Visuals
+  isShielding?: boolean;
+  shieldAimAngle?: number;
+  sledShieldHp?: number;
+  buildWallProgress?: number;
+  isDisguised?: boolean;
+  isSlipping?: boolean;
+  hasEarmuffBuff?: boolean;
 }
 
 export interface CorpseRenderData {
@@ -662,6 +670,41 @@ export class AssetManager {
    * Draws a Unit with rich winter gear, expressions, speech barks, and shield halos
    */
   public drawUnit(ctx: CanvasRenderingContext2D, u: UnitRenderData, isSelected: boolean): void {
+    // Disguised inside Hollow Snowman: hide body completely (only show local "ТИ" arrow if controlled!)
+    if (u.isDisguised && u.state !== UnitState.KnockedOut) {
+      if (isSelected) {
+        ctx.save();
+        ctx.translate(u.x, u.y);
+        const bob = Math.sin(Date.now() * 0.0085) * 3.2;
+        const isRedTeam = u.team === 'player';
+        const tipY = -48 + bob;
+        ctx.fillStyle = isRedTeam ? '#FFD700' : '#00FFC8';
+        ctx.strokeStyle = isRedTeam ? '#7C2D12' : '#064E3B';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, tipY);
+        ctx.lineTo(-6.5, tipY - 8.5);
+        ctx.lineTo(6.5, tipY - 8.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isRedTeam ? 'rgba(201, 48, 48, 0.94)' : 'rgba(20, 128, 72, 0.94)';
+        ctx.strokeStyle = isRedTeam ? '#FFD700' : '#00FFC8';
+        ctx.beginPath();
+        ctx.roundRect(-15, tipY - 25.5, 30, 15, 7.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '900 9.5px "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ТИ', 0, tipY - 17.5);
+        ctx.restore();
+      }
+      return;
+    }
+
     ctx.save();
     ctx.translate(u.x, u.y);
 
@@ -1135,8 +1178,25 @@ export class AssetManager {
       ctx.stroke();
     }
 
-    // 8. Snow Shield Bubble
-    if (u.shieldHp && u.shieldHp > 0 && !isKnockedOut) {
+    // 8. Snow Shield Bubble OR Cozy Earmuff 1-Hit Buff from Medic Thermos
+    if (u.hasEarmuffBuff && !isKnockedOut) {
+      ctx.save();
+      // Cozy golden-red earmuffs on head sides + faint warm protection halo
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, -18, 12.5, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(-11.5, -16, 4.2, 0, Math.PI * 2);
+      ctx.arc(11.5, -16, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else if (u.shieldHp && u.shieldHp > 0 && !isKnockedOut) {
       ctx.save();
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
       ctx.fillStyle = 'rgba(186, 230, 253, 0.3)';
@@ -1148,7 +1208,70 @@ export class AssetManager {
       ctx.restore();
     }
 
+    // 8a. Improvised Ice / Wooden Sled Shield held toward cursor (Spacebar / Shift)
+    if (u.isShielding && !isKnockedOut) {
+      const ang = u.shieldAimAngle ?? (u.facing >= 0 ? 0 : Math.PI);
+      const hpLeft = u.sledShieldHp ?? 2;
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.translate(18, 0);
+
+      // Frosted wooden sled body + glowing ice rim
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = '#38bdf8';
+      ctx.fillStyle = hpLeft >= 2 ? '#7dd3fc' : '#bae6fd';
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(-4, -17, 9, 34, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Wooden sled runners on back
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-5, -13, 3, 26);
+      // Ice crack visual if down to 1 hit left
+      if (hpLeft === 1) {
+        ctx.strokeStyle = '#0c4a6e';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-2, -6); ctx.lineTo(3, 0); ctx.lineTo(-1, 7);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 8a2. Uncontrollable Slipping Ice Speed Lines
+    if (u.isSlipping && !isKnockedOut) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.9)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-u.facing * 12, 8); ctx.lineTo(-u.facing * 26, 8);
+      ctx.moveTo(-u.facing * 10, 14); ctx.lineTo(-u.facing * 24, 14);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore(); // end posture/flight transform so stars, HP bar & "ТИ" badge always stay upright!
+
+    // 8a3. Snow Wall Digging Cast Progress Ring (C key, 1.5s)
+    if (u.buildWallProgress && u.buildWallProgress > 0 && !isKnockedOut) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -40, 11, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(0, -40, 11, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * u.buildWallProgress);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 8b. Wounded Crawl Sweat / Distress Droplets
     if (isCrawling) {
@@ -1458,15 +1581,23 @@ export class AssetManager {
     ctx: CanvasRenderingContext2D,
     sx: number,
     sy: number,
-    tx: number,
-    ty: number,
+    rawTx: number,
+    rawTy: number,
     powerRatio: number
   ): void {
     ctx.save();
 
-    const dist = Math.hypot(tx - sx, ty - sy);
-    const maxH = Math.min(185, Math.max(85, dist / 2.25) * (0.78 + powerRatio * 0.35));
-    const splashR = 28 + powerRatio * 24;
+    // Dynamic Mortar Reticle moves outward along the aiming ray based on charge time (0..1s)!
+    const rawDx = rawTx - sx;
+    const rawDy = rawTy - sy;
+    const rawDist = Math.hypot(rawDx, rawDy) || 1;
+    const maxRange = 240 + Math.min(1, powerRatio) * 800;
+    const dist = Math.min(rawDist, maxRange);
+    const tx = sx + (rawDx / rawDist) * dist;
+    const ty = sy + (rawDy / rawDist) * dist;
+
+    const maxH = Math.min(230, Math.max(95, dist / 2.2) * (0.78 + powerRatio * 0.35));
+    const splashR = 34 + powerRatio * 26;
     const steps = 28;
 
     // 1. Ground projection dashed guide
@@ -3494,25 +3625,51 @@ export class AssetManager {
     ctx.fillRect(-10, -2, 20, 4);
     ctx.restore();
 
-    // 4. Flickering Layered Flames
+    // 4. Flickering Layered Flames, Warm Embers & Rising Cozy Smoke Puffs
     ctx.save();
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 12;
     ctx.shadowColor = '#f97316';
     ctx.fillStyle = '#f97316';
     ctx.beginPath();
-    ctx.moveTo(-7, 2);
-    ctx.quadraticCurveTo(-5, -13 * flicker, 0, -18 * flicker);
-    ctx.quadraticCurveTo(5, -13 * flicker, 7, 2);
+    ctx.moveTo(-8, 2);
+    ctx.quadraticCurveTo(-6, -14 * flicker, 0, -21 * flicker);
+    ctx.quadraticCurveTo(6, -14 * flicker, 8, 2);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = '#fde047';
     ctx.beginPath();
-    ctx.moveTo(-4, 2);
-    ctx.quadraticCurveTo(-2, -8 * flicker, 0, -12 * flicker);
-    ctx.quadraticCurveTo(2, -8 * flicker, 4, 2);
+    ctx.moveTo(-4.5, 2);
+    ctx.quadraticCurveTo(-2.5, -9 * flicker, 0, -14 * flicker);
+    ctx.quadraticCurveTo(2.5, -9 * flicker, 4.5, 2);
     ctx.closePath();
     ctx.fill();
+
+    // Floating warm embers
+    for (let e = 0; e < 3; e++) {
+      const phase = ((now * 0.0014 + e * 0.33 + fire.id * 0.2) % 1);
+      const ex = Math.sin(phase * Math.PI * 3 + e) * 7;
+      const ey = -12 - phase * 22;
+      ctx.globalAlpha = (1 - phase) * 0.9;
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.8 * (1 - phase * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Soft rising smoke puffs
+    ctx.save();
+    for (let s = 0; s < 2; s++) {
+      const sp = ((now * 0.0007 + s * 0.5 + fire.id * 0.17) % 1);
+      const sx = Math.sin(sp * Math.PI * 2 + s) * 6;
+      const sy = -20 - sp * 28;
+      ctx.globalAlpha = (1 - sp) * 0.28;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4 + sp * 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
 
     ctx.restore();
@@ -3539,5 +3696,283 @@ export class AssetManager {
         maxLife: life
       });
     }
+  }
+
+  /**
+   * Crisp Shattering Ice Shard Particles (when Sled/Ice Shield breaks or Ice Boulder shatters!)
+   */
+  public spawnIceShatter(x: number, y: number): void {
+    const colors = ['#e0f2fe', '#7dd3fc', '#38bdf8', '#ffffff'];
+    for (let i = 0; i < 16; i++) {
+      const angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.4;
+      const speed = 55 + Math.random() * 115;
+      const life = 0.35 + Math.random() * 0.3;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 24,
+        size: 3 + Math.random() * 3.8,
+        alpha: 0.95,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        life,
+        maxLife: life
+      });
+    }
+  }
+
+  /**
+   * Player-Built Snow Wall (C key, 45 HP, progressive cracking)
+   */
+  public drawPlayerSnowWall(ctx: CanvasRenderingContext2D, wall: PlayerSnowWall): void {
+    if (wall.destroyed) return;
+    const hpRatio = Math.max(0, wall.hp / wall.maxHp);
+    const { x, y, width: w, height: h } = wall;
+
+    ctx.save();
+    // Ground shadow
+    ctx.fillStyle = 'rgba(110, 154, 192, 0.34)';
+    ctx.beginPath();
+    ctx.roundRect(x + 3, y + 4, w, h, 8);
+    ctx.fill();
+
+    // Packed snow wall body
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, '#FFFFFF');
+    g.addColorStop(0.6, '#E4F1FA');
+    g.addColorStop(1, '#B3CFE4');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = wall.team === 'player' ? 'rgba(201, 48, 48, 0.72)' : 'rgba(39, 139, 78, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Snow block joints
+    ctx.strokeStyle = 'rgba(145, 180, 208, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x + 3, y + h * 0.33); ctx.lineTo(x + w - 3, y + h * 0.33);
+    ctx.moveTo(x + 3, y + h * 0.66); ctx.lineTo(x + w - 3, y + h * 0.66);
+    ctx.stroke();
+
+    // Progressive cracks when damaged
+    if (hpRatio < 0.75) {
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.3, y + h * 0.25);
+      ctx.lineTo(x + w * 0.65, y + h * 0.45);
+      ctx.lineTo(x + w * 0.4, y + h * 0.65);
+      if (hpRatio < 0.4) {
+        ctx.moveTo(x + w * 0.7, y + h * 0.6);
+        ctx.lineTo(x + w * 0.25, y + h * 0.82);
+      }
+      ctx.stroke();
+    }
+
+    // Mini HP bar when damaged
+    if (wall.hp < wall.maxHp) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.fillRect(x, y - 7, w, 4);
+      ctx.fillStyle = hpRatio > 0.5 ? '#278B4E' : hpRatio > 0.25 ? '#f59e0b' : '#ef4444';
+      ctx.fillRect(x, y - 7, w * hpRatio, 4);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Glassy Slippery Ice Patch (X key / Medic ability — enemies slide uncontrollably!)
+   */
+  public drawSlipperyIcePatch(ctx: CanvasRenderingContext2D, patch: SlipperyIcePatch): void {
+    const fade = Math.min(1, patch.life / 2.5);
+    ctx.save();
+    ctx.translate(patch.x, patch.y);
+    ctx.globalAlpha = 0.88 * fade;
+
+    // Glossy translucent blue-cyan ice puddle
+    const g = ctx.createRadialGradient(-patch.radius * 0.2, -patch.radius * 0.2, 4, 0, 0, patch.radius);
+    g.addColorStop(0, 'rgba(224, 247, 255, 0.92)');
+    g.addColorStop(0.55, 'rgba(125, 211, 252, 0.78)');
+    g.addColorStop(1, 'rgba(56, 189, 248, 0.42)');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, patch.radius, patch.radius * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Specular glassy glint streaks
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-patch.radius * 0.45, -patch.radius * 0.18);
+    ctx.lineTo(-patch.radius * 0.12, -patch.radius * 0.34);
+    ctx.moveTo(patch.radius * 0.08, patch.radius * 0.22);
+    ctx.lineTo(patch.radius * 0.38, patch.radius * 0.08);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Neutral Hollow Snowman (E key Disguise — hides fighter from enemy line of sight!)
+   */
+  public drawHollowSnowman(ctx: CanvasRenderingContext2D, sm: HollowSnowman, viewerTeam: Team): void {
+    const isFriendlyInside = sm.occupantId !== null && sm.occupantTeam === viewerTeam;
+    ctx.save();
+    ctx.translate(sm.x, sm.y);
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(110, 154, 192, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(2, 13, 21, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle team-only highlight ring if friendly unit is hidden inside
+    if (isFriendlyInside) {
+      ctx.strokeStyle = viewerTeam === 'player' ? 'rgba(255, 215, 0, 0.85)' : 'rgba(0, 255, 200, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.ellipse(0, 13, 23, 10, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Stick arms
+    ctx.strokeStyle = '#5c3419';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-12, -4); ctx.lineTo(-23, -12);
+    ctx.moveTo(12, -4);  ctx.lineTo(23, -12);
+    ctx.stroke();
+
+    // Bottom snowball
+    ctx.fillStyle = '#F4F9FD';
+    ctx.strokeStyle = '#97BBD6';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 4, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Middle torso snowball
+    ctx.beginPath();
+    ctx.arc(0, -10, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Coal buttons
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(0, -12, 1.7, 0, Math.PI * 2);
+    ctx.arc(0, -6, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head snowball
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(0, -23, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Coal eyes (glint slightly if friendly fighter is peeking out!)
+    ctx.fillStyle = isFriendlyInside ? '#38bdf8' : '#1e293b';
+    ctx.beginPath();
+    ctx.arc(-3, -24.5, 1.4, 0, Math.PI * 2);
+    ctx.arc(3, -24.5, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Carrot nose
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.moveTo(0, -22.5);
+    ctx.lineTo(8, -21);
+    ctx.lineTo(0, -19.8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cute tiny bucket hat
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-7, -31.5, 14, 2.2);
+    ctx.fillRect(-5, -38, 10, 7);
+
+    ctx.restore();
+  }
+
+  /**
+   * Heavy Rolling Ice Boulder (Q key — rolls straight, bowls over & trips every enemy in path!)
+   */
+  public drawIceBoulder(ctx: CanvasRenderingContext2D, b: IceBoulderData): void {
+    if (b.dead) return;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(30, 64, 102, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(2, b.radius * 0.65, b.radius * 1.05, b.radius * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating dense icy bowling boulder
+    ctx.rotate(b.angle);
+    const g = ctx.createRadialGradient(-b.radius * 0.3, -b.radius * 0.3, 2, 0, 0, b.radius);
+    g.addColorStop(0, '#FFFFFF');
+    g.addColorStop(0.45, '#bae6fd');
+    g.addColorStop(0.82, '#38bdf8');
+    g.addColorStop(1, '#0369a1');
+    ctx.fillStyle = g;
+    ctx.strokeStyle = '#0c4a6e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Crystalline ice facets to emphasize fast bowling rotation
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-b.radius * 0.55, -b.radius * 0.25);
+    ctx.lineTo(b.radius * 0.35, -b.radius * 0.45);
+    ctx.lineTo(b.radius * 0.45, b.radius * 0.35);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Temporary 1.5s Frost-Screen Blinder Overlay when local player is hit by enemy RMB Mortar!
+   */
+  public drawFrostScreenBlinder(ctx: CanvasRenderingContext2D, width: number, height: number, timer: number): void {
+    if (timer <= 0) return;
+    const alpha = Math.min(1, timer / 0.65);
+    ctx.save();
+    const grad = ctx.createRadialGradient(
+      width / 2, height / 2, Math.min(width, height) * 0.22,
+      width / 2, height / 2, Math.max(width, height) * 0.62
+    );
+    grad.addColorStop(0, `rgba(215, 242, 255, ${0.12 * alpha})`);
+    grad.addColorStop(0.65, `rgba(186, 230, 253, ${0.48 * alpha})`);
+    grad.addColorStop(1, `rgba(240, 249, 255, ${0.86 * alpha})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle frosted ice crystal border shards
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.75 * alpha})`;
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 12; i++) {
+      const x = (i / 11) * width;
+      ctx.beginPath();
+      ctx.moveTo(x, 0); ctx.lineTo(x + 12, 26);
+      ctx.moveTo(x, height); ctx.lineTo(x - 12, height - 26);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 }

@@ -1,7 +1,8 @@
 // === SNOWBALL ENTITY ===
-// Differentiated LMB vs RMB physics:
-// - LMB (Quick Flat Throw): 15 HP, short-to-medium range, lower speed, flat arc, no knockback
-// - RMB (Charged High-Arc Lob): up to 45 HP, long range, high parabolic arc over cover, strong knockback + snow-burst
+// Supports:
+// - LMB Single Quick-Throw: 15 HP, flat short-range toss, no knockback
+// - LMB Triple-Click Shotgun Spray: 3 small slush balls (12 HP each) in a wider spread arc
+// - RMB Parabolic Mortar Throw: up to 45 HP, high arc over obstacles, knockback + 1.5s frost-screen blinder
 
 import { Team } from '../types';
 import { Unit } from './Unit';
@@ -22,6 +23,8 @@ export class Snowball {
   public readonly obstacleDamage: number;
   public readonly knockback: number;
   public readonly isHighArc: boolean;
+  public readonly isSlush: boolean;
+  public readonly appliesFrostBlind: boolean;
   public readonly splashRadius: number;
   public windOffset: number = 0;
 
@@ -35,21 +38,26 @@ export class Snowball {
     public readonly ownerTeam: Team,
     public readonly power: number = 0.5,
     public readonly isMega: boolean = false,
-    isHighArc: boolean = false
+    isHighArc: boolean = false,
+    isSlush: boolean = false
   ) {
     this.cx = sx;
     this.groundY = sy;
     this.cy = sy;
     this.isHighArc = isHighArc;
-    this.radius = isMega ? 13.5 : isHighArc ? 10 : 7;
+    this.isSlush = isSlush;
+    this.appliesFrostBlind = isHighArc || isMega;
+    this.radius = isMega ? 13.5 : isHighArc ? 10 : isSlush ? 5.8 : 7;
 
     // Clamp range according to throw type
     const rawDx = targetX - sx;
     const rawDy = targetY - sy;
     const rawDist = Math.hypot(rawDx, rawDy) || 1;
     const maxRange = isHighArc || isMega
-      ? 420 + Math.min(1, power) * 620   // Long distance (420..1040px) for RMB charged high-arc
-      : 410;                              // Short-to-medium distance for LMB flat quick-throw
+      ? 240 + Math.min(1, power) * 800   // Parabolic Mortar target moves outward dynamically with charge!
+      : isSlush
+        ? 340                             // Close-combat slush shotgun spread
+        : 400;                            // Short-to-medium LMB quick-throw
 
     const clampedDist = Math.min(rawDist, maxRange);
     this.ex = sx + (rawDx / rawDist) * clampedDist;
@@ -59,16 +67,22 @@ export class Snowball {
       this.damage = 55;
       this.obstacleDamage = 3;
       this.knockback = 310;
-      this.splashRadius = 52;
+      this.splashRadius = 56;
     } else if (isHighArc) {
-      // RMB Charged Lob: scales smoothly up to 45 HP at full 1.0s charge, with knockback & splash
+      // RMB Parabolic Mortar: 45 HP at charged release, knockback, splash & 1.5s frost-screen blinder
       const p = Math.max(0.25, Math.min(1.0, power));
-      this.damage = Math.round(25 + p * 20); // 30..45 HP (45 HP at full charge)
-      this.obstacleDamage = p >= 0.65 ? 2 : 1;
-      this.knockback = Math.round(150 + p * 150); // Strong knockback impulse
-      this.splashRadius = Math.round(28 + p * 24);
+      this.damage = Math.round(25 + p * 20); // 30..45 HP
+      this.obstacleDamage = p >= 0.6 ? 2 : 1;
+      this.knockback = Math.round(160 + p * 150);
+      this.splashRadius = Math.round(34 + p * 26);
+    } else if (isSlush) {
+      // Triple-click LMB Shotgun Slush Ball
+      this.damage = 12;
+      this.obstacleDamage = 1;
+      this.knockback = 0;
+      this.splashRadius = 0;
     } else {
-      // LMB Instant Quick-Throw: 15 HP, no knockback, flat trajectory
+      // LMB Single Quick-Throw: 15 HP, no knockback, flat trajectory
       this.damage = 15;
       this.obstacleDamage = 1;
       this.knockback = 0;
@@ -77,15 +91,13 @@ export class Snowball {
 
     const dist = Math.hypot(this.ex - sx, this.ey - sy);
     if (isHighArc || isMega) {
-      // High parabolic arc that clears small obstacles & snowbanks
       const speedPxPerSec = 520 + Math.min(1, power) * 260;
       this.duration = Math.max(0.55, dist / speedPxPerSec);
-      this.maxH = Math.min(220, Math.max(95, dist / 2.25) * (0.78 + Math.min(1, power) * 0.35));
+      this.maxH = Math.min(230, Math.max(95, dist / 2.2) * (0.78 + Math.min(1, power) * 0.35));
     } else {
-      // LMB lower projectile velocity, flat trajectory
-      const speedPxPerSec = 430;
-      this.duration = Math.max(0.28, dist / speedPxPerSec);
-      this.maxH = Math.min(34, dist / 9.0);
+      const speedPxPerSec = isSlush ? 460 : 430;
+      this.duration = Math.max(0.26, dist / speedPxPerSec);
+      this.maxH = Math.min(32, dist / 9.2);
     }
   }
 

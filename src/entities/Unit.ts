@@ -54,6 +54,33 @@ export class Unit {
   public medicHealCooldown: number = 0;
   public medicCampfireCooldown: number = 0;
 
+  // Defensive Mechanics: Ice/Sled Shield (Space/Shift), Snow Wall (C), Slippery Ice (X), Disguise (E)
+  public isShielding: boolean = false;
+  public shieldAimAngle: number = 0;
+  public sledShieldHp: number = 2;
+  public sledShieldCooldown: number = 0;
+
+  public buildWallTimer: number = 0;
+  public readonly buildWallDuration: number = 1.5;
+  public buildWallTarget: Vector2D | null = null;
+  public justFinishedWall: Vector2D | null = null;
+
+  public slipTimer: number = 0;
+  public slipVx: number = 0;
+  public slipVy: number = 0;
+  public justCrashedSlip: boolean = false;
+
+  public disguisedSnowmanId: number | null = null;
+
+  // Frost-Screen Blinder (RMB Mortar hit 1.5s) & Earmuff 1-Hit Shield Buff (Medic Thermos)
+  public frostBlindTimer: number = 0;
+  public hasEarmuffBuff: boolean = false;
+
+  // Active Tactical Ability Cooldowns
+  public boulderCooldown: number = 0;   // Q key (12s)
+  public icePatchCooldown: number = 0;  // X key (8s)
+  public thermosCooldown: number = 0;   // F key (5s)
+
   // Corpse persistence (horde mode)
   public corpseTimer: number = 0;
   public snowAccum: number = 0;
@@ -108,7 +135,25 @@ export class Unit {
   }
 
   public get canAct(): boolean {
-    return this.isAlive && this.state !== UnitState.Stunned && this.state !== UnitState.Airborne;
+    return (
+      this.isAlive &&
+      this.state !== UnitState.Stunned &&
+      this.state !== UnitState.Airborne &&
+      this.slipTimer <= 0
+    );
+  }
+
+  public get isDisguised(): boolean {
+    return this.disguisedSnowmanId !== null;
+  }
+
+  public get isSlipping(): boolean {
+    return this.slipTimer > 0;
+  }
+
+  public get buildWallProgress(): number {
+    if (this.buildWallTimer <= 0) return 0;
+    return Math.max(0, Math.min(1, 1 - this.buildWallTimer / this.buildWallDuration));
   }
 
   public get effectiveSpeed(): number {
@@ -117,7 +162,91 @@ export class Unit {
     else if (this.bootsCount === 0) spd *= 0.42;
     if (this.inSnowDrift) spd *= 0.62;           // Deep snow drift drag
     if (this.isCrawling) spd *= 0.42;            // Wounded crawl speed
+    if (this.isShielding) spd *= 0.5;            // 50% speed drop while holding Ice/Sled Shield
+    if (this.buildWallTimer > 0) spd *= 0.15;    // Nearly stationary while digging snow wall
     return spd;
+  }
+
+  public setShieldState(active: boolean, aimX: number, aimY: number): void {
+    if (!active || !this.canAct || this.sledShieldCooldown > 0 || this.sledShieldHp <= 0 || this.buildWallTimer > 0) {
+      this.isShielding = false;
+      return;
+    }
+    this.exitSnowman();
+    this.isShielding = true;
+    this.shieldAimAngle = Math.atan2(aimY - this.y, aimX - this.x);
+    this.facing = aimX >= this.x ? 1 : -1;
+  }
+
+  public tryAbsorbWithSledShield(): 'none' | 'blocked' | 'shattered' {
+    if (!this.isShielding || this.sledShieldCooldown > 0 || this.sledShieldHp <= 0) {
+      return 'none';
+    }
+    this.sledShieldHp--;
+    if (this.sledShieldHp <= 0) {
+      this.sledShieldHp = 0;
+      this.isShielding = false;
+      this.sledShieldCooldown = 10.0; // 10-second cooldown after shattering!
+      this.say('💥 Щит розбито!', 1.4);
+      return 'shattered';
+    }
+    this.say('🛡️ Заблоковано! (1/2)', 1.1);
+    return 'blocked';
+  }
+
+  public startBuildWall(targetX: number, targetY: number): boolean {
+    if (!this.canAct || this.buildWallTimer > 0 || this.isCrawling) return false;
+    this.exitSnowman();
+    this.isShielding = false;
+    this.buildWallTimer = this.buildWallDuration;
+    this.buildWallTarget = { x: targetX, y: targetY };
+    this.vx = 0;
+    this.vy = 0;
+    this.targetX = this.x;
+    this.targetY = this.y;
+    this.facing = targetX >= this.x ? 1 : -1;
+    this.say('🧱 Будую стіну...', 1.4);
+    return true;
+  }
+
+  public startSlip(dirX: number, dirY: number): void {
+    if (!this.isAlive || this.state === UnitState.Airborne || this.slipTimer > 0) return;
+    this.exitSnowman();
+    this.isShielding = false;
+    this.buildWallTimer = 0;
+    this.buildWallTarget = null;
+    const len = Math.hypot(dirX, dirY) || 1;
+    const slipSpeed = 295;
+    this.slipVx = (dirX / len) * slipSpeed;
+    this.slipVy = (dirY / len) * slipSpeed;
+    this.slipTimer = 1.35;
+    this.say('🧊 Ковзаю!!', 1.2);
+  }
+
+  public enterSnowman(snowmanId: number, sx: number, sy: number): void {
+    this.disguisedSnowmanId = snowmanId;
+    this.x = sx;
+    this.y = sy;
+    this.targetX = sx;
+    this.targetY = sy;
+    this.vx = 0;
+    this.vy = 0;
+    this.isShielding = false;
+    this.buildWallTimer = 0;
+    this.state = UnitState.Idle;
+    this.say('⛄ Замаскувався!', 1.2);
+  }
+
+  public exitSnowman(): number | null {
+    if (this.disguisedSnowmanId === null) return null;
+    const prev = this.disguisedSnowmanId;
+    this.disguisedSnowmanId = null;
+    return prev;
+  }
+
+  public applyEarmuffBuff(): void {
+    this.hasEarmuffBuff = true;
+    this.shieldHp = Math.max(this.shieldHp, 1);
   }
 
   public syncCrawlingState(): void {
@@ -285,13 +414,20 @@ export class Unit {
 
     if (!this.isAlive) return emptyRes;
 
-    // 1. Snow Shield absorption
-    if (this.shieldHp > 0) {
+    // 1. Snow Shield / Medic Earmuff 1-Hit Shield absorption
+    if (this.shieldHp > 0 || this.hasEarmuffBuff) {
       this.shieldHp = 0;
-      this.activePowerup = null;
-      this.say('🛡️ Щит розбито!', 1.4);
+      const wasEarmuff = this.hasEarmuffBuff;
+      this.hasEarmuffBuff = false;
+      if (this.activePowerup === 'snow_shield') this.activePowerup = null;
+      this.say(wasEarmuff ? '🎧 Навушники врятували!' : '🛡️ Щит розбито!', 1.4);
       return { ...emptyRes, absorbedByShield: true };
     }
+
+    // Taking a hit breaks disguise and wall digging cast
+    this.exitSnowman();
+    this.buildWallTimer = 0;
+    this.buildWallTarget = null;
 
     this.hp -= damage;
     this.hpBarTimer = 3.5; // Show auto-fading HP bar after hit
@@ -387,9 +523,79 @@ export class Unit {
     if (this.state === UnitState.KnockedOut) return;
 
     this.justLandedCatapult = false;
+    this.justFinishedWall = null;
+    this.justCrashedSlip = false;
     if (this.catapultCooldown > 0) this.catapultCooldown = Math.max(0, this.catapultCooldown - dt);
     if (this.medicHealCooldown > 0) this.medicHealCooldown = Math.max(0, this.medicHealCooldown - dt);
     if (this.medicCampfireCooldown > 0) this.medicCampfireCooldown = Math.max(0, this.medicCampfireCooldown - dt);
+    if (this.frostBlindTimer > 0) this.frostBlindTimer = Math.max(0, this.frostBlindTimer - dt);
+    if (this.boulderCooldown > 0) this.boulderCooldown = Math.max(0, this.boulderCooldown - dt);
+    if (this.icePatchCooldown > 0) this.icePatchCooldown = Math.max(0, this.icePatchCooldown - dt);
+    if (this.thermosCooldown > 0) this.thermosCooldown = Math.max(0, this.thermosCooldown - dt);
+
+    // Sled/Ice Shield 10s recharge timer
+    if (this.sledShieldCooldown > 0) {
+      this.sledShieldCooldown = Math.max(0, this.sledShieldCooldown - dt);
+      if (this.sledShieldCooldown === 0) {
+        this.sledShieldHp = 2;
+      }
+    }
+
+    // Snow Wall Construction 1.5s cast timer (C key)
+    if (this.buildWallTimer > 0) {
+      this.buildWallTimer -= dt;
+      if (this.buildWallTimer <= 0) {
+        this.buildWallTimer = 0;
+        if (this.buildWallTarget) {
+          this.justFinishedWall = { ...this.buildWallTarget };
+          this.buildWallTarget = null;
+        }
+      }
+    }
+
+    // Uncontrollable Slippery Ice Slide -> 1.0s Stun on hitting any obstacle or border!
+    if (this.slipTimer > 0) {
+      this.slipTimer -= dt;
+      this.x += this.slipVx * dt;
+      this.y += this.slipVy * dt;
+      this.targetX = this.x;
+      this.targetY = this.y;
+
+      let crashed = false;
+      for (const obs of obstacles) {
+        if (obs.destroyed) continue;
+        const resolved = obs.resolveUnitCollision(this.x, this.y, this.radius);
+        if (resolved.x !== this.x || resolved.y !== this.y) {
+          this.x = resolved.x;
+          this.y = resolved.y;
+          crashed = true;
+        }
+      }
+      if (
+        this.x <= this.radius + 6 ||
+        this.x >= mapW - this.radius - 6 ||
+        this.y <= this.radius + 6 ||
+        this.y >= mapH - this.radius - 6
+      ) {
+        this.x = Math.max(this.radius + 6, Math.min(mapW - this.radius - 6, this.x));
+        this.y = Math.max(this.radius + 6, Math.min(mapH - this.radius - 6, this.y));
+        crashed = true;
+      }
+
+      if (crashed) {
+        this.slipTimer = 0;
+        this.slipVx = 0;
+        this.slipVy = 0;
+        this.justCrashedSlip = true;
+        this.trip(1.0); // 1.0s stun upon crashing while slipping!
+        this.say('💫 Бах об лід!', 1.2);
+      } else if (this.slipTimer <= 0) {
+        this.slipTimer = 0;
+        this.slipVx = 0;
+        this.slipVy = 0;
+      }
+      return;
+    }
 
     // Speech timer countdown
     if (this.speechTimer > 0) {

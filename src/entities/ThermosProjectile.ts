@@ -1,6 +1,7 @@
-// === MEDIC HOT THERMOS / TEA CUP HEALING PROJECTILE ===
-// Thrown by Combat Medic units toward wounded or crawling teammates.
-// Restores +30 HP on landing near an ally and immediately cures crawling/freezing/stun states.
+// === MEDIC HOT THERMOS / STEAMING MUG PROJECTILE ===
+// Restores +35 HP on landing near an ally, instantly revives crawling/stunned units,
+// and applies an earmuff/beanie buff granting a temporary 1-hit shield!
+// (Stationary bonfires are permanently placed at bases; thermoses never spawn bonfires.)
 
 import { Team } from '../types';
 
@@ -13,9 +14,8 @@ export class ThermosProjectile {
   public dead: boolean = false;
   public readonly duration: number;
   public readonly maxH: number;
-  public readonly healAmount: number = 30;
-  public readonly healRadius: number = 54;
-  public readonly deployCampfireOnLand: boolean;
+  public readonly healAmount: number = 35;
+  public readonly healRadius: number = 58;
 
   constructor(
     public readonly id: number,
@@ -24,16 +24,14 @@ export class ThermosProjectile {
     public readonly ex: number,
     public readonly ey: number,
     public readonly ownerId: number,
-    public readonly ownerTeam: Team,
-    deployCampfireOnLand: boolean = false
+    public readonly ownerTeam: Team
   ) {
     this.cx = sx;
     this.groundY = sy;
     this.cy = sy;
-    this.deployCampfireOnLand = deployCampfireOnLand;
 
     const dist = Math.hypot(ex - sx, ey - sy);
-    this.duration = Math.max(0.38, Math.min(0.9, dist / 520));
+    this.duration = Math.max(0.36, Math.min(0.88, dist / 540));
     this.maxH = Math.min(130, Math.max(52, dist / 3.2));
   }
 

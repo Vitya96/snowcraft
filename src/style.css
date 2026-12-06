@@ -337,10 +337,59 @@ html, body {
   100% { opacity: 1;    filter: drop-shadow(0 0 6px rgba(0, 245, 255, 0.85)); }
 }
 
+/* === COMPACT TACTICAL ABILITIES BAR (INSIDE TOP HUD SHELL — 0px OVERLAP) === */
+.ability-strip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(173, 199, 220, 0.45);
+}
+
+.ab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(244, 249, 253, 0.92);
+  border: 1px solid rgba(173, 199, 220, 0.85);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #1f466b;
+}
+
+.ab-pill kbd {
+  background: #1b4d7e;
+  color: #ffffff;
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.ab-pill b.active-ab {
+  color: #15803d;
+}
+
+.ab-pill b.cd-ab {
+  color: #b45309;
+  opacity: 0.85;
+}
+
+.ab-pill.hint-ab {
+  background: rgba(233, 245, 255, 0.85);
+  border-style: dashed;
+}
+
 /* === EXPANDED 1280 x 720 (16:9) PLAYABLE CANVAS CONTAINER === */
 .canvas-wrapper {
   position: relative;
-  width: min(1280px, calc(96vw - 24px), calc((100vh - 134px) * 16 / 9));
+  width: min(1280px, calc(96vw - 24px), calc((100vh - 166px) * 16 / 9));
   aspect-ratio: 16 / 9;
   border-radius: 18px;
   overflow: hidden;
