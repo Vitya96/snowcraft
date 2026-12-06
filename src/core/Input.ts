@@ -1,32 +1,38 @@
 // === INPUT CONTROLLER ===
-// Supports drag-and-drop unit movement and hold-to-charge aiming & throwing
+// Direct WASD / Arrow keyboard movement, Tab/Space unit cycling,
+// Placement-Phase-only unit repositioning, LMB instant flat quick-throw,
+// and RMB hold-to-charge high-arc throw (with contextmenu prevention).
 
-import { Vector2D } from '../types';
+import { MatchPhase, Vector2D } from '../types';
 import { Unit } from '../entities/Unit';
-
-export interface DragState {
-  unit: Unit;
-  startPos: Vector2D;
-  currentPos: Vector2D;
-  isAiming: boolean;
-  holdTime: number;
-}
 
 export class InputHandler {
   private canvas: HTMLCanvasElement;
-  public mousePos: Vector2D = { x: 0, y: 0 };
-  public isDown: boolean = false;
-  public downButton: number = 0;
+  public mousePos: Vector2D = { x: 400, y: 300 };
   public selectedUnit: Unit | null = null;
-  public dragState: DragState | null = null;
   public allowedTeam: 'player' | 'enemy' = 'player';
+  public matchPhase: MatchPhase = 'placement';
+
+  // Keyboard movement state
+  private pressedKeys: Set<string> = new Set();
+
+  // Mouse states
+  public isChargingRMB: boolean = false;
+  public placementDragUnit: Unit | null = null;
+  private quickThrowCooldown: number = 0;
 
   // Callbacks
   public onCanvasDown?: (pos: Vector2D, button: number) => boolean;
-  public onMoveUnit?: (unit: Unit, targetX: number, targetY: number) => void;
+  public onSelectUnit?: (unit: Unit) => void;
+  public onCycleUnit?: () => void;
+  public onPlaceUnit?: (unit: Unit, x: number, y: number) => void;
+  public onQuickThrow?: (unit: Unit, targetPos: Vector2D) => void;
   public onStartCharge?: (unit: Unit, aimPos: Vector2D) => void;
-  public onUpdateCharge?: (unit: Unit, aimPos: Vector2D) => void;
+  public onUpdateCharge?: (unit: Unit, aimPos: Vector2D, dt: number) => void;
   public onReleaseThrow?: (unit: Unit) => void;
+
+  // Unit hit-test callback provided by Game
+  public getUnitAtPos?: (pos: Vector2D) => Unit | null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -43,146 +49,196 @@ export class InputHandler {
     };
   }
 
+  private isTypingInField(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
   private bindEvents(): void {
     const c = this.canvas;
 
-    c.addEventListener('mousedown', (e) => this.handleDown(e.clientX, e.clientY, e.button));
-    window.addEventListener('mousemove', (e) => this.handleMove(e.clientX, e.clientY));
-    window.addEventListener('mouseup', (e) => this.handleUp(e.button));
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Prevent browser context menu on right-click inside canvas
+    c.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
 
-    // Touch support for tablets/mobile
+    c.addEventListener('mousedown', (e) => {
+      if (e.button === 2) e.preventDefault();
+      this.handleMouseDown(e.clientX, e.clientY, e.button);
+    });
+
+    window.addEventListener('mousemove', (e) => this.handleMouseMove(e.clientX, e.clientY));
+    window.addEventListener('mouseup', (e) => this.handleMouseUp(e.button));
+
+    // Keyboard controls: WASD, Arrows, Tab/Space unit switching
+    window.addEventListener('keydown', (e) => {
+      if (this.isTypingInField(e.target)) return;
+
+      const code = e.code;
+      if (
+        code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD' ||
+        code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+        this.pressedKeys.add(code);
+        return;
+      }
+
+      if (code === 'Tab' || code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) {
+          this.onCycleUnit?.();
+        }
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this.pressedKeys.delete(e.code);
+    });
+
+    window.addEventListener('blur', () => {
+      this.pressedKeys.clear();
+      this.placementDragUnit = null;
+      if (this.isChargingRMB && this.selectedUnit) {
+        this.isChargingRMB = false;
+        this.onReleaseThrow?.(this.selectedUnit);
+      }
+    });
+
+    // Basic touch support (placement drag or quick-throw)
     c.addEventListener('touchstart', (e) => {
       e.preventDefault();
       const t = e.touches[0];
-      this.handleDown(t.clientX, t.clientY, 0);
+      this.handleMouseDown(t.clientX, t.clientY, 0);
     }, { passive: false });
 
     window.addEventListener('touchmove', (e) => {
-      if (!this.isDown) return;
+      if (!this.placementDragUnit) return;
       const t = e.touches[0];
-      this.handleMove(t.clientX, t.clientY);
+      this.handleMouseMove(t.clientX, t.clientY);
     }, { passive: false });
 
-    window.addEventListener('touchend', (e) => {
-      e.preventDefault();
-      this.handleUp(0);
-    }, { passive: false });
+    window.addEventListener('touchend', () => {
+      this.handleMouseUp(0);
+    });
   }
 
-  public handleDown(clientX: number, clientY: number, button: number): void {
+  public getMoveVector(): Vector2D {
+    let dx = 0;
+    let dy = 0;
+    if (this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft')) dx -= 1;
+    if (this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')) dx += 1;
+    if (this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp')) dy -= 1;
+    if (this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown')) dy += 1;
+
+    if (dx !== 0 && dy !== 0) {
+      const inv = 1 / Math.SQRT2;
+      dx *= inv;
+      dy *= inv;
+    }
+    return { x: dx, y: dy };
+  }
+
+  public handleMouseDown(clientX: number, clientY: number, button: number): void {
     const pos = this.toCanvasCoords(clientX, clientY);
     this.mousePos = pos;
-    this.isDown = true;
-    this.downButton = button;
 
-    // Custom intercept (e.g. Cannon targeting or cannon selection)
+    // 1. Placement Phase: Allow clicking/dragging allied units inside valid perimeter ONLY
+    if (this.matchPhase === 'placement') {
+      if (button === 0) {
+        const clicked = this.getUnitAtPos?.(pos) || null;
+        if (clicked && clicked.team === this.allowedTeam && clicked.isAlive) {
+          this.onSelectUnit?.(clicked);
+          this.placementDragUnit = clicked;
+        } else if (this.selectedUnit && this.selectedUnit.isAlive) {
+          // Click to reposition selected unit inside valid zone
+          this.onPlaceUnit?.(this.selectedUnit, pos.x, pos.y);
+        }
+      }
+      return;
+    }
+
+    // 2. Active Combat Phase — Custom intercept (Cannon / Machine Gun)
     if (this.onCanvasDown && this.onCanvasDown(pos, button)) {
       return;
     }
 
-    // Right-click: If a unit is selected, aim and charge throw immediately!
+    // 3. Right Mouse Button (ПКМ): Hold to charge high-power, high-arc throw!
     if (button === 2) {
       if (this.selectedUnit && this.selectedUnit.canAct) {
-        this.dragState = {
-          unit: this.selectedUnit,
-          startPos: { x: this.selectedUnit.x, y: this.selectedUnit.y },
-          currentPos: pos,
-          isAiming: true,
-          holdTime: 0
-        };
+        this.isChargingRMB = true;
         this.onStartCharge?.(this.selectedUnit, pos);
       }
       return;
     }
 
-    // Left-click:
-    // If user clicked directly on a unit, start drag/hold state
-    if (this.selectedUnit && this.isPointOverUnit(pos, this.selectedUnit)) {
-      this.dragState = {
-        unit: this.selectedUnit,
-        startPos: { x: this.selectedUnit.x, y: this.selectedUnit.y },
-        currentPos: pos,
-        isAiming: false,
-        holdTime: 0
-      };
+    // 4. Left Mouse Button (ЛКМ): Select another allied unit OR instant flat quick-throw!
+    if (button === 0) {
+      const clicked = this.getUnitAtPos?.(pos) || null;
+      if (clicked && clicked.team === this.allowedTeam && clicked.isAlive && clicked !== this.selectedUnit) {
+        this.onSelectUnit?.(clicked);
+        return;
+      }
+
+      // Instant flat quick-throw toward mouse cursor coordinates!
+      if (this.selectedUnit && this.selectedUnit.canAct && this.quickThrowCooldown <= 0) {
+        this.quickThrowCooldown = 0.34;
+        this.onQuickThrow?.(this.selectedUnit, pos);
+      }
     }
   }
 
-  public handleMove(clientX: number, clientY: number): void {
+  public handleMouseMove(clientX: number, clientY: number): void {
     const pos = this.toCanvasCoords(clientX, clientY);
     this.mousePos = pos;
 
-    if (this.isDown && this.dragState) {
-      this.dragState.currentPos = pos;
+    // Drag-repositioning is strictly limited to Placement Phase
+    if (this.matchPhase === 'placement' && this.placementDragUnit) {
+      this.onPlaceUnit?.(this.placementDragUnit, pos.x, pos.y);
+      return;
+    }
 
-      if (this.dragState.isAiming) {
-        this.onUpdateCharge?.(this.dragState.unit, pos);
-      } else {
-        // Drag-and-drop unit movement preview
-        const dist = Math.hypot(pos.x - this.dragState.startPos.x, pos.y - this.dragState.startPos.y);
-        // If dragged more than 18px and aiming wasn't forced, move unit with drag
-        if (dist > 18 && this.dragState.unit.canAct) {
-          this.dragState.unit.setPosition(pos.x, pos.y);
-        }
+    if (this.matchPhase === 'combat' && this.isChargingRMB && this.selectedUnit) {
+      this.onUpdateCharge?.(this.selectedUnit, pos, 0);
+    }
+  }
+
+  public handleMouseUp(button: number): void {
+    if (button === 0) {
+      this.placementDragUnit = null;
+    }
+
+    if (button === 2 && this.isChargingRMB) {
+      this.isChargingRMB = false;
+      if (this.matchPhase === 'combat' && this.selectedUnit) {
+        this.onReleaseThrow?.(this.selectedUnit);
       }
     }
   }
 
-  public handleUp(_button: number): void {
-    if (!this.isDown) return;
-    this.isDown = false;
-
-    if (this.dragState) {
-      if (this.dragState.isAiming) {
-        // Release snowball throw!
-        this.onReleaseThrow?.(this.dragState.unit);
-      } else {
-        // Drop unit at destination
-        const dest = this.dragState.currentPos;
-        this.onMoveUnit?.(this.dragState.unit, dest.x, dest.y);
-      }
-      this.dragState = null;
-    }
+  public cancelPlacementDrag(): void {
+    this.placementDragUnit = null;
   }
 
-  public update(dt: number, getUnitAt: (pos: Vector2D) => Unit | null): void {
-    if (!this.isDown) return;
+  public update(dt: number): void {
+    if (this.quickThrowCooldown > 0) {
+      this.quickThrowCooldown = Math.max(0, this.quickThrowCooldown - dt);
+    }
 
-    if (this.dragState) {
-      this.dragState.holdTime += dt;
+    if (this.matchPhase !== 'combat') {
+      this.isChargingRMB = false;
+      return;
+    }
 
-      // If user holds in place without moving far for > 0.22s, transition into Aim & Charge Throw mode!
-      if (!this.dragState.isAiming && this.dragState.holdTime > 0.22) {
-        const dist = Math.hypot(this.mousePos.x - this.dragState.startPos.x, this.mousePos.y - this.dragState.startPos.y);
-        if (dist < 35) {
-          // Switch to aiming!
-          this.dragState.isAiming = true;
-          this.onStartCharge?.(this.dragState.unit, this.mousePos);
-        }
+    // Continuously advance RMB charge power while holding right mouse button
+    if (this.isChargingRMB && this.selectedUnit) {
+      if (!this.selectedUnit.canAct) {
+        this.isChargingRMB = false;
+        return;
       }
-
-      if (this.dragState.isAiming) {
-        this.onUpdateCharge?.(this.dragState.unit, this.mousePos);
-      }
-    } else if (this.isDown && !this.dragState) {
-      // Pick unit on touch down
-      const clicked = getUnitAt(this.mousePos);
-      if (clicked && clicked.team === this.allowedTeam && clicked.canAct) {
-        this.selectedUnit = clicked;
-        this.dragState = {
-          unit: clicked,
-          startPos: { x: clicked.x, y: clicked.y },
-          currentPos: this.mousePos,
-          isAiming: false,
-          holdTime: 0
-        };
-      } else if (!clicked) {
-        // Clicked ground: if unit selected, command move
-        if (this.selectedUnit && this.selectedUnit.canAct) {
-          this.onMoveUnit?.(this.selectedUnit, this.mousePos.x, this.mousePos.y);
-        }
-      }
+      this.onUpdateCharge?.(this.selectedUnit, this.mousePos, dt);
     }
   }
 

@@ -19,6 +19,18 @@ export type ObstacleType = 'snowbank' | 'pinetree' | 'wall' | 'rock';
 
 export type GameMode = 'solo' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
 
+export type MatchPhase = 'placement' | 'combat';
+
+export interface AvalancheSyncData {
+  state: 'idle' | 'warning' | 'rolling';
+  x: number;
+  y: number;
+  radius: number;
+  angle: number;
+  warningTimer: number;
+  laneX: number;
+}
+
 export type AIDifficulty = 'easy' | 'normal' | 'hard';
 
 export type AIState = 'SEEK_COVER' | 'PEEK_AND_AIM' | 'FLANK' | 'DODGE' | 'RETREAT' | 'GET_POWERUP' | 'BAIT_STRAFE' | 'CROSSFIRE_SYNC' | 'REPAIR_BARRIER' | 'TRENCH_DUCK' | 'RAID_RUSH';
@@ -117,6 +129,7 @@ export interface SnowballSyncData {
   dead: boolean;
   ownerTeam: Team;
   isMega?: boolean;
+  isHighArc?: boolean;
 }
 
 export interface ObstacleSyncData {
@@ -158,6 +171,12 @@ export interface GameStateSync {
   alliedTickets?: number;
   enemyTickets?: number;
   suddenDeath?: boolean;
+  // Placement Phase & Interactive Rolling Snowball Hazard
+  matchPhase?: MatchPhase;
+  placementTimer?: number;
+  hostReady?: boolean;
+  guestReady?: boolean;
+  avalanche?: AvalancheSyncData;
 }
 
 export type NetworkMessage =
@@ -165,8 +184,12 @@ export type NetworkMessage =
   | { type: 'START_MATCH'; mode: GameMode; difficulty: AIDifficulty; mapId: number }
   | { type: 'STATE_SYNC'; state: GameStateSync }
   | { type: 'INPUT_MOVE'; unitId: number; tx: number; ty: number }
+  | { type: 'INPUT_PLACE_UNIT'; unitId: number; x: number; y: number }
+  | { type: 'INPUT_SELECT_UNIT'; unitId: number }
+  | { type: 'INPUT_QUICK_THROW'; unitId: number; aimX: number; aimY: number }
   | { type: 'INPUT_START_CHARGE'; unitId: number; aimX: number; aimY: number }
   | { type: 'INPUT_UPDATE_CHARGE'; unitId: number; aimX: number; aimY: number }
   | { type: 'INPUT_RELEASE_THROW'; unitId: number }
+  | { type: 'PLAYER_READY' }
   | { type: 'ACTIVATE_POWERUP'; unitId: number; powerup: PowerUpType }
   | { type: 'RESTART_MATCH' };

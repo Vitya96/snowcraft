@@ -668,14 +668,38 @@ export class AssetManager {
       ctx.rotate(u.facing * Math.PI * 0.45);
     }
 
-    // 1. Selection Ring
+    // 1. Controlled Unit Distinct Visual Indicator (Glowing Ring + Floating Pointer Arrow)
     if (isSelected && !isKnockedOut) {
+      const pulse = 0.85 + Math.sin(Date.now() * 0.007) * 0.15;
+      const bobArrow = Math.sin(Date.now() * 0.008) * 3;
       ctx.save();
-      ctx.strokeStyle = '#258cfb';
-      ctx.lineWidth = 2.5;
+
+      // Soft outer radiant glow beneath feet
+      ctx.fillStyle = `rgba(56, 189, 248, ${0.22 * pulse})`;
       ctx.beginPath();
-      ctx.ellipse(0, 16, 18, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 16, 22, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crisp luminous cyan-gold control ring
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 16, 18.5, 8.2, 0, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Bouncing pointer arrow above head
+      const ay = -46 + bobArrow;
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, ay + 7);
+      ctx.lineTo(-6, ay - 2);
+      ctx.lineTo(6, ay - 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
       ctx.restore();
     }
 
@@ -1299,7 +1323,8 @@ export class AssetManager {
   }
 
   /**
-   * Visual Aiming Indicator
+   * Visual Aiming Indicator for RMB Charged High-Arc Throw
+   * Displays expanding dynamic parabolic arc, target landing reticle, and splash ring
    */
   public drawAimIndicator(
     ctx: CanvasRenderingContext2D,
@@ -1310,14 +1335,25 @@ export class AssetManager {
     powerRatio: number
   ): void {
     ctx.save();
-    ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = '#258cfb';
-    ctx.lineWidth = 2.5;
 
     const dist = Math.hypot(tx - sx, ty - sy);
-    const maxH = Math.min(120, dist / 3.5);
-    const steps = 24;
+    const maxH = Math.min(185, Math.max(85, dist / 2.25) * (0.78 + powerRatio * 0.35));
+    const splashR = 28 + powerRatio * 24;
+    const steps = 28;
 
+    // 1. Ground projection dashed guide
+    ctx.setLineDash([4, 6]);
+    ctx.strokeStyle = 'rgba(113, 184, 220, 0.38)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+
+    // 2. Dynamic Expanding High-Arc Parabolic Trajectory Line
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = powerRatio >= 0.45 ? '#f59e0b' : '#258cfb';
+    ctx.lineWidth = 2.5 + powerRatio * 1.4;
     ctx.beginPath();
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
@@ -1331,28 +1367,37 @@ export class AssetManager {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Landing ground shadow + subtle target ring
-    ctx.fillStyle = `rgba(36, 69, 100, ${0.18 + powerRatio * 0.16})`;
+    // 3. Expanding Splash Impact Area on Ground
+    ctx.fillStyle = `rgba(245, 158, 11, ${0.09 + powerRatio * 0.12})`;
+    ctx.strokeStyle = `rgba(245, 158, 11, ${0.35 + powerRatio * 0.45})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(tx, ty, splashR, splashR * 0.52, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 4. Landing Ground Shadow + Crisp Reticle
+    ctx.fillStyle = `rgba(36, 69, 100, ${0.2 + powerRatio * 0.18})`;
     ctx.beginPath();
     ctx.ellipse(tx, ty + 2, 13, 6.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = `rgba(201, 48, 48, ${0.45 + powerRatio * 0.5})`;
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = `rgba(201, 48, 48, ${0.55 + powerRatio * 0.45})`;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.ellipse(tx, ty, 14, 7.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(tx, ty, 13, 7, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(tx - 6, ty); ctx.lineTo(tx + 6, ty);
+    ctx.moveTo(tx - 7, ty); ctx.lineTo(tx + 7, ty);
     ctx.moveTo(tx, ty - 4); ctx.lineTo(tx, ty + 4);
     ctx.stroke();
 
-    // Power gauge ring
-    ctx.strokeStyle = '#22c55e';
-    ctx.lineWidth = 3;
+    // 5. Power Gauge Ring around throwing unit
+    ctx.strokeStyle = powerRatio >= 0.75 ? '#ef4444' : powerRatio >= 0.45 ? '#f59e0b' : '#278B4E';
+    ctx.lineWidth = 3.2;
     ctx.beginPath();
-    ctx.arc(sx, sy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * powerRatio);
+    ctx.arc(sx, sy, 23, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * powerRatio);
     ctx.stroke();
 
     ctx.restore();
@@ -2719,6 +2764,208 @@ export class AssetManager {
     // Allied Left Curved Organic Trench & Enemy Right Curved Organic Trench
     drawOrganicWoodenTrench(96, 94, true);
     drawOrganicWoodenTrench(610, 94, false);
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws the visual valid placement boundary during Pre-Battle Placement Phase
+   */
+  public drawPlacementZone(
+    ctx: CanvasRenderingContext2D,
+    bounds: { minX: number; maxX: number; minY: number; maxY: number },
+    team: 'player' | 'enemy',
+    timer: number
+  ): void {
+    const isRed = team === 'player';
+    const w = bounds.maxX - bounds.minX;
+    const h = bounds.maxY - bounds.minY;
+    const pulse = 0.65 + Math.sin(Date.now() * 0.006) * 0.35;
+
+    ctx.save();
+    // Soft translucent zone tint
+    ctx.fillStyle = isRed
+      ? `rgba(201, 48, 48, ${0.08 + pulse * 0.05})`
+      : `rgba(39, 139, 78, ${0.08 + pulse * 0.05})`;
+    ctx.beginPath();
+    ctx.roundRect(bounds.minX, bounds.minY, w, h, 16);
+    ctx.fill();
+
+    // Animated dashed valid boundary border
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -(Date.now() * 0.025);
+    ctx.strokeStyle = isRed ? 'rgba(201, 48, 48, 0.78)' : 'rgba(39, 139, 78, 0.78)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(bounds.minX, bounds.minY, w, h, 16);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Floating cozy hint pill at bottom center of canvas (auto-sized to text)
+    const hintText = `📍 ФАЗА РОЗСТАНОВКИ (${Math.ceil(timer)}с): перетягніть бійців у своїй зоні та тисніть «Готовий!»`;
+    ctx.font = 'bold 12px "Segoe UI", system-ui, sans-serif';
+    const pillW = Math.min(760, Math.ceil(ctx.measureText(hintText).width) + 32);
+    const pillH = 34;
+    const px = 400 - pillW / 2;
+    const py = 548;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.strokeStyle = isRed ? 'rgba(201, 48, 48, 0.55)' : 'rgba(39, 139, 78, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 17);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#1a456e';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(hintText, 400, py + pillH / 2);
+
+    ctx.restore();
+  }
+
+  /**
+   * Spawns broken snow chunk trail behind the giant rolling snowball
+   */
+  public spawnAvalancheChunks(x: number, y: number, radius: number, shatter: boolean = false): void {
+    const count = shatter ? 26 : 5;
+    this.addSnowSplash(x, y, true);
+
+    for (let i = 0; i < count; i++) {
+      const a = shatter ? Math.random() * Math.PI * 2 : -Math.PI * 0.5 + (Math.random() - 0.5) * 1.4;
+      const spd = shatter ? 70 + Math.random() * 170 : 25 + Math.random() * 65;
+      const life = shatter ? 0.55 + Math.random() * 0.45 : 0.4 + Math.random() * 0.35;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * radius * 1.1,
+        y: y + (Math.random() - 0.5) * (shatter ? 24 : 12),
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - (shatter ? 50 : 15),
+        size: shatter ? 5 + Math.random() * 7 : 3.5 + Math.random() * 4.5,
+        alpha: 0.96,
+        color: i % 3 === 0 ? '#ADC7DC' : '#FFFFFF',
+        life,
+        maxLife: life
+      });
+    }
+  }
+
+  /**
+   * Draws 2-second rumbling warning banner and danger corridor at top center of No Man's Land
+   */
+  public drawAvalancheWarning(
+    ctx: CanvasRenderingContext2D,
+    laneX: number,
+    mapHeight: number,
+    warningTimer: number
+  ): void {
+    const flash = 0.55 + Math.sin(Date.now() * 0.022) * 0.45;
+    ctx.save();
+
+    // Subtle danger lane corridor down No Man's Land
+    const laneGrad = ctx.createLinearGradient(laneX - 48, 0, laneX + 48, 0);
+    laneGrad.addColorStop(0, 'rgba(201, 48, 48, 0)');
+    laneGrad.addColorStop(0.5, `rgba(201, 48, 48, ${0.11 + flash * 0.08})`);
+    laneGrad.addColorStop(1, 'rgba(201, 48, 48, 0)');
+    ctx.fillStyle = laneGrad;
+    ctx.fillRect(laneX - 48, 52, 96, mapHeight - 62);
+
+    // Warning exclamation pill at top center of No Man's Land
+    const pillW = 228;
+    const pillH = 34;
+    const px = laneX - pillW / 2;
+    const py = 58;
+
+    ctx.fillStyle = `rgba(201, 48, 48, ${0.86 + flash * 0.12})`;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pillW, pillH, 17);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '900 13px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`⚠️ УВАГА! ЛАВИНА (${warningTimer.toFixed(1)}s)`, laneX, py + pillH / 2 + 0.5);
+
+    // Downward animated chevrons
+    const chY = py + pillH + 14 + Math.sin(Date.now() * 0.015) * 4;
+    ctx.strokeStyle = '#C93030';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(laneX - 12, chY - 6);
+    ctx.lineTo(laneX, chY + 4);
+    ctx.lineTo(laneX + 12, chY - 6);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Draws the massive rolling snowball hazard with ground shadow, rolling texture ridges, and speed dust
+   */
+  public drawAvalancheBall(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    angle: number
+  ): void {
+    ctx.save();
+
+    // 1. Massive soft ground shadow beneath boulder
+    ctx.fillStyle = 'rgba(32, 68, 108, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(x + 5, y + radius * 0.72, radius * 1.08, radius * 0.45, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Rotating Massive Packed Snowball Body
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // Outer packed snow gradient (#FFFFFF -> #E9F2F9 -> #ADC7DC)
+    const grad = ctx.createRadialGradient(-radius * 0.25, -radius * 0.25, radius * 0.12, 0, 0, radius);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.58, '#E9F2F9');
+    grad.addColorStop(0.86, '#C4DAEC');
+    grad.addColorStop(1, '#8EB0CE');
+
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = '#7398B8';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rotating snow ridge arcs & tiny embedded winter twigs/pebbles to sell fast rolling motion
+    ctx.strokeStyle = 'rgba(130, 172, 208, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.65, 0.2, 1.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.45, 2.5, 4.1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 0.75, 4.3, 5.5);
+    ctx.stroke();
+
+    // Tiny tumbling snow lumps & pine needles stuck in the snowball
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(radius * 0.35, -radius * 0.3, 5.5, 0, Math.PI * 2);
+    ctx.arc(-radius * 0.4, radius * 0.25, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#3A2414';
+    ctx.fillRect(-radius * 0.5, -radius * 0.18, 8, 2.6);
+    ctx.fillStyle = '#278B4E';
+    ctx.beginPath();
+    ctx.arc(radius * 0.25, radius * 0.42, 3.2, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.restore();
   }

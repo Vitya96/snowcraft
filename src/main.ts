@@ -175,6 +175,15 @@ function bootstrapGame(): void {
     });
   }
 
+  // 7b. Placement Phase "Готовий!" (Ready!) Button
+  const btnReady = document.getElementById('btnReady');
+  if (btnReady) {
+    btnReady.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game.confirmReady();
+    });
+  }
+
   // 8. Ukrainian Rules Glassmorphism Modal (non-blocking; canvas loop keeps running)
   const btnRules = document.getElementById('btnRules');
   const rulesModal = document.getElementById('rulesModal');

@@ -410,10 +410,43 @@ html, body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* Right: Rules Trigger */
+/* Right: Ready Button & Rules Trigger */
 .hud-right {
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+
+.hud-ready-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: none;
+  background: linear-gradient(135deg, #278B4E 0%, #1b6b3a 100%);
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(39, 139, 78, 0.38);
+  transition: all 0.16s ease;
+  animation: pulse-ready 1.4s infinite alternate;
+}
+
+.hud-ready-btn:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.hud-ready-btn.confirmed {
+  background: linear-gradient(135deg, #64748b 0%, #475569 100%);
+  animation: none;
+}
+
+@keyframes pulse-ready {
+  from { box-shadow: 0 2px 8px rgba(39, 139, 78, 0.3); }
+  to { box-shadow: 0 4px 16px rgba(39, 139, 78, 0.65); }
 }
 
 .hud-rules-btn {

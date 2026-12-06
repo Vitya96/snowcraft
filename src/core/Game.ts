@@ -21,7 +21,8 @@ import { SnowBarrier } from '../entities/SnowBarrier';
 import { Barbwire } from '../entities/Barbwire';
 import { MachineGunNest } from '../entities/MachineGunNest';
 import { TrenchDirector } from '../trench/TrenchDirector';
-import { AIDifficulty, AIRole, GameMode, GameStateSync, MapDefinition, NetworkMessage, PowerUpType, Team, UnitState } from '../types';
+import { AvalancheHazard } from '../entities/AvalancheBall';
+import { AIDifficulty, AIRole, GameMode, GameStateSync, MapDefinition, MatchPhase, NetworkMessage, PowerUpType, Team, UnitState } from '../types';
 
 export class Game {
   public canvas: HTMLCanvasElement;
@@ -82,11 +83,20 @@ export class Game {
   // Continuous 5-second spawning timer
   public spawnTimer: number = 5.0;
 
+  // Pre-Battle Placement Phase (10s) & Giant Rolling Snowball Hazard
+  public matchPhase: MatchPhase = 'placement';
+  public placementTimer: number = 10.0;
+  public hostReady: boolean = false;
+  public guestReady: boolean = false;
+  public avalanche: AvalancheHazard = new AvalancheHazard();
+  private guestMoveSyncTimer: number = 0;
+
   // DOM HUD references
   private playerCountEl: HTMLElement | null;
   private enemyCountEl: HTMLElement | null;
   private spawnTimerEl: HTMLElement | null;
   private spawnBadgeEl: HTMLElement | null;
+  private btnReadyEl: HTMLElement | null;
   private statusBannerEl: HTMLElement | null;
   private bannerTitleEl: HTMLElement | null;
   private bannerDescEl: HTMLElement | null;
@@ -125,6 +135,8 @@ export class Game {
     this.enemyCountEl = document.getElementById('enemyCount');
     this.spawnTimerEl = document.getElementById('spawnTimer');
     this.spawnBadgeEl = document.getElementById('spawnBadge');
+    this.btnReadyEl = document.getElementById('btnReady');
+    (window as unknown as { __snowcraftGame?: Game }).__snowcraftGame = this;
     this.statusBannerEl = document.getElementById('statusBanner');
     this.bannerTitleEl = document.getElementById('bannerTitle');
     this.bannerDescEl = document.getElementById('bannerDesc');
@@ -403,24 +415,51 @@ export class Game {
       return false;
     };
 
-    // 1. Move unit
-    this.input.onMoveUnit = (unit, tx, ty) => {
-      // Constrain inside team zone if desired, but allow free movement in field
-      if (this.network.isConnected && !this.network.isHost) {
-        this.network.send({
-          type: 'INPUT_MOVE',
-          unitId: unit.id,
-          tx,
-          ty
-        });
-        unit.moveTo(tx, ty); // optimistic client-side prediction
-        return;
-      }
-      unit.moveTo(tx, ty);
+    // 0b. Unit Hit-Testing & Selection / Cycling / Placement Callbacks
+    this.input.getUnitAtPos = (pos) => this.getUnitAt(pos);
+
+    this.input.onSelectUnit = (unit) => {
+      this.selectControlledUnit(unit);
     };
 
-    // 2. Start charge
+    this.input.onCycleUnit = () => {
+      this.cycleControlledUnit();
+    };
+
+    // Placement Phase only: click/drag reposition inside valid team zone
+    this.input.onPlaceUnit = (unit, x, y) => {
+      if (this.matchPhase !== 'placement') return;
+      const clamped = this.clampToPlacementBounds(unit.team, x, y);
+      unit.setPosition(clamped.x, clamped.y);
+      if (this.network.isConnected && !this.network.isHost) {
+        this.network.send({
+          type: 'INPUT_PLACE_UNIT',
+          unitId: unit.id,
+          x: clamped.x,
+          y: clamped.y
+        });
+      }
+    };
+
+    // 1. LMB Instant Quick-Throw (flat trajectory toward mouse cursor)
+    this.input.onQuickThrow = (unit, targetPos) => {
+      if (this.matchPhase !== 'combat') return;
+      unit.facing = targetPos.x >= unit.x ? 1 : -1;
+      if (this.network.isConnected && !this.network.isHost) {
+        this.network.send({
+          type: 'INPUT_QUICK_THROW',
+          unitId: unit.id,
+          aimX: targetPos.x,
+          aimY: targetPos.y
+        });
+        return;
+      }
+      this.executeThrow(unit, targetPos.x, targetPos.y, 0.55, unit.activePowerup, false);
+    };
+
+    // 2. RMB Start Charge (high-arc, high-power throw)
     this.input.onStartCharge = (unit, aimPos) => {
+      if (this.matchPhase !== 'combat') return;
       if (this.network.isConnected && !this.network.isHost) {
         this.network.send({
           type: 'INPUT_START_CHARGE',
@@ -434,8 +473,9 @@ export class Game {
       unit.startCharge(aimPos);
     };
 
-    // 3. Update charge
-    this.input.onUpdateCharge = (unit, aimPos) => {
+    // 3. RMB Update Charge
+    this.input.onUpdateCharge = (unit, aimPos, dt) => {
+      if (this.matchPhase !== 'combat') return;
       if (this.network.isConnected && !this.network.isHost) {
         this.network.send({
           type: 'INPUT_UPDATE_CHARGE',
@@ -443,14 +483,15 @@ export class Game {
           aimX: aimPos.x,
           aimY: aimPos.y
         });
-        unit.updateCharge(aimPos, 0.016);
+        unit.updateCharge(aimPos, dt);
         return;
       }
-      unit.updateCharge(aimPos, 0.016);
+      unit.updateCharge(aimPos, dt);
     };
 
-    // 4. Release throw
+    // 4. RMB Release High-Arc Throw (bypasses low cover + increased impact/splash damage)
     this.input.onReleaseThrow = (unit) => {
+      if (this.matchPhase !== 'combat') return;
       if (this.network.isConnected && !this.network.isHost) {
         this.network.send({
           type: 'INPUT_RELEASE_THROW',
@@ -476,13 +517,82 @@ export class Game {
             release.targetPos.y,
             'player'
           );
-          unit.say('💣 MORTAR FIRED!', 1.4);
           return;
         }
 
-        this.executeThrow(unit, release.targetPos.x, release.targetPos.y, release.power, release.powerup);
+        this.executeThrow(unit, release.targetPos.x, release.targetPos.y, release.power, release.powerup, true);
       }
     };
+  }
+
+  public getPlacementBounds(team: Team): { minX: number; maxX: number; minY: number; maxY: number } {
+    if (team === 'player') {
+      return { minX: 28, maxX: 202, minY: 56, maxY: this.height - 56 };
+    }
+    return { minX: this.width - 202, maxX: this.width - 28, minY: 56, maxY: this.height - 56 };
+  }
+
+  public clampToPlacementBounds(team: Team, x: number, y: number): { x: number; y: number } {
+    const b = this.getPlacementBounds(team);
+    return {
+      x: Math.max(b.minX + 14, Math.min(b.maxX - 14, x)),
+      y: Math.max(b.minY + 14, Math.min(b.maxY - 14, y))
+    };
+  }
+
+  public confirmReady(): void {
+    if (this.matchPhase !== 'placement') return;
+
+    if (this.network.isConnected && !this.network.isHost) {
+      this.guestReady = true;
+      this.network.send({ type: 'PLAYER_READY' });
+      this.updateHUD();
+      return;
+    }
+
+    this.hostReady = true;
+    // In offline/solo OR when both P2P sides are ready -> lock positions and start combat!
+    if (!this.network.isConnected || this.guestReady) {
+      this.startCombatPhase();
+    } else {
+      this.updateHUD();
+    }
+  }
+
+  public startCombatPhase(): void {
+    if (this.matchPhase === 'combat') return;
+    this.matchPhase = 'combat';
+    this.placementTimer = 0;
+    this.input.matchPhase = 'combat';
+    this.input.cancelPlacementDrag();
+    this.sound.playWhoosh();
+    this.updateHUD();
+  }
+
+  public selectControlledUnit(target: Unit): void {
+    const myTeam = this.network.isConnected && !this.network.isHost ? 'enemy' : 'player';
+    if (!target.isAlive || target.team !== myTeam) return;
+
+    const mySquad = myTeam === 'player' ? this.playerUnits : this.enemyUnits;
+    for (const u of mySquad) {
+      u.isBot = u !== target;
+      if (u.isBot) u.difficulty = this.difficulty;
+    }
+    this.input.selectedUnit = target;
+
+    if (this.network.isConnected && !this.network.isHost) {
+      this.network.send({ type: 'INPUT_SELECT_UNIT', unitId: target.id });
+    }
+  }
+
+  public cycleControlledUnit(): void {
+    const myTeam = this.network.isConnected && !this.network.isHost ? 'enemy' : 'player';
+    const mySquad = (myTeam === 'player' ? this.playerUnits : this.enemyUnits).filter(u => u.isAlive);
+    if (mySquad.length === 0) return;
+
+    const currentIdx = this.input.selectedUnit ? mySquad.indexOf(this.input.selectedUnit) : -1;
+    const nextUnit = mySquad[(currentIdx + 1) % mySquad.length];
+    this.selectControlledUnit(nextUnit);
   }
 
   private setupNetworkCallbacks(): void {
@@ -522,27 +632,65 @@ export class Game {
       const guestTeam = 'enemy';
       switch (msg.type) {
         case 'INPUT_MOVE': {
+          if (this.matchPhase !== 'combat') break;
           const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
           if (u) u.moveTo(msg.tx, msg.ty);
           break;
         }
+        case 'INPUT_PLACE_UNIT': {
+          if (this.matchPhase !== 'placement') break;
+          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          if (u) {
+            const clamped = this.clampToPlacementBounds('enemy', msg.x, msg.y);
+            u.setPosition(clamped.x, clamped.y);
+          }
+          break;
+        }
+        case 'INPUT_SELECT_UNIT': {
+          const target = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam && unit.isAlive);
+          if (target) {
+            for (const u of this.enemyUnits) {
+              u.isBot = u !== target;
+              if (u.isBot) u.difficulty = this.difficulty;
+            }
+          }
+          break;
+        }
+        case 'INPUT_QUICK_THROW': {
+          if (this.matchPhase !== 'combat') break;
+          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          if (u && u.canAct) {
+            this.executeThrow(u, msg.aimX, msg.aimY, 0.55, u.activePowerup, false);
+          }
+          break;
+        }
         case 'INPUT_START_CHARGE': {
+          if (this.matchPhase !== 'combat') break;
           const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
           if (u) u.startCharge({ x: msg.aimX, y: msg.aimY });
           break;
         }
         case 'INPUT_UPDATE_CHARGE': {
+          if (this.matchPhase !== 'combat') break;
           const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
           if (u) u.updateCharge({ x: msg.aimX, y: msg.aimY }, 0.016);
           break;
         }
         case 'INPUT_RELEASE_THROW': {
+          if (this.matchPhase !== 'combat') break;
           const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
           if (u) {
             const release = u.releaseCharge();
             if (release) {
-              this.executeThrow(u, release.targetPos.x, release.targetPos.y, release.power, release.powerup);
+              this.executeThrow(u, release.targetPos.x, release.targetPos.y, release.power, release.powerup, true);
             }
+          }
+          break;
+        }
+        case 'PLAYER_READY': {
+          this.guestReady = true;
+          if (this.hostReady && this.matchPhase === 'placement') {
+            this.startCombatPhase();
           }
           break;
         }
@@ -584,6 +732,23 @@ export class Game {
     this.difficulty = state.difficulty;
     this.currentMapId = state.mapId;
     this.isGameOver = state.gameOver;
+
+    if (state.matchPhase) {
+      this.matchPhase = state.matchPhase;
+      this.input.matchPhase = state.matchPhase;
+    }
+    if (state.placementTimer !== undefined) this.placementTimer = state.placementTimer;
+    if (state.hostReady !== undefined) this.hostReady = state.hostReady;
+    if (state.guestReady !== undefined) this.guestReady = state.guestReady;
+    if (state.avalanche) {
+      const prevState = this.avalanche.state;
+      this.avalanche.applySyncData(state.avalanche);
+      if (this.avalanche.state === 'rolling' && Math.random() < 0.35) {
+        this.assets.spawnAvalancheChunks(this.avalanche.x, this.avalanche.y, this.avalanche.radius, false);
+      } else if (prevState === 'rolling' && this.avalanche.state === 'idle') {
+        this.assets.spawnAvalancheChunks(this.avalanche.x, this.height - 10, this.avalanche.radius, true);
+      }
+    }
 
     // Synchronize units
     const remoteIds = new Set(state.units.map(u => u.id));
@@ -679,6 +844,16 @@ export class Game {
     this.assets.flyingDebris = [];
     this.powerupSpawnTimer = 8;
     this.botAI.reset();
+    this.avalanche.reset();
+
+    // Start in 10-second Pre-Battle Placement Phase
+    this.matchPhase = 'placement';
+    this.placementTimer = 10.0;
+    this.hostReady = false;
+    this.guestReady = false;
+    this.input.matchPhase = 'placement';
+    this.input.cancelPlacementDrag();
+
     if (this.statusBannerEl) this.statusBannerEl.classList.add('hidden');
 
     // 1. Build map obstacles from active MapDefinition
@@ -1032,21 +1207,21 @@ export class Game {
     targetX: number,
     targetY: number,
     power: number,
-    powerup: PowerUpType | null = null
+    powerup: PowerUpType | null = null,
+    isHighArc: boolean = false
   ): void {
     if (powerup === 'mega_snowball') {
-      this.fireSnowball(shooter, targetX, targetY, power, true);
+      this.fireSnowball(shooter, targetX, targetY, power, true, isHighArc);
       this.sound.playMegaWhoosh();
-      shooter.say('💥 BOOM!', 1.4);
     } else if (powerup === 'tri_shot') {
-      this.fireSnowball(shooter, targetX, targetY, power, false);
-      this.fireSnowball(shooter, targetX, targetY - 38, power * 0.95, false);
-      this.fireSnowball(shooter, targetX, targetY + 38, power * 0.95, false);
+      this.fireSnowball(shooter, targetX, targetY, power, false, isHighArc);
+      this.fireSnowball(shooter, targetX, targetY - 38, power * 0.95, false, isHighArc);
+      this.fireSnowball(shooter, targetX, targetY + 38, power * 0.95, false, isHighArc);
       this.sound.playWhoosh();
-      shooter.say('🏹 TRI-SHOT!', 1.4);
     } else {
-      this.fireSnowball(shooter, targetX, targetY, power, false);
-      this.sound.playWhoosh();
+      this.fireSnowball(shooter, targetX, targetY, power, false, isHighArc);
+      if (isHighArc) this.sound.playMegaWhoosh();
+      else this.sound.playWhoosh();
     }
   }
 
@@ -1055,7 +1230,8 @@ export class Game {
     targetX: number,
     targetY: number,
     power: number,
-    isMega: boolean = false
+    isMega: boolean = false,
+    isHighArc: boolean = false
   ): void {
     const sb = new Snowball(
       this.nextSnowballId++,
@@ -1066,7 +1242,8 @@ export class Game {
       shooter.id,
       shooter.team,
       power,
-      isMega
+      isMega,
+      isHighArc
     );
     this.snowballs.push(sb);
   }
@@ -1185,8 +1362,8 @@ export class Game {
   }
 
   private update(dt: number): void {
-    // 1. Update Input Handler
-    this.input.update(dt, (pos) => this.getUnitAt(pos));
+    // 1. Update Input Handler (RMB charge hold & cooldowns)
+    this.input.update(dt);
 
     // 2. Update Visual Effects & Particles
     this.assets.updateParticles(dt);
@@ -1216,6 +1393,72 @@ export class Game {
 
     // Only Host (or Solo) simulates authoritative physics, collisions, and Bot AI!
     const isAuthoritative = !this.network.isConnected || this.network.isHost;
+
+    // 2b. Pre-Battle Placement Phase (10 seconds): allow repositioning inside zone, pause combat
+    if (this.matchPhase === 'placement') {
+      if (isAuthoritative) {
+        this.placementTimer -= dt;
+        if (this.placementTimer <= 0) {
+          this.startCombatPhase();
+        }
+        this.updateHUD();
+        if (this.network.isConnected && this.network.isHost) {
+          this.syncTimer += dt;
+          if (this.syncTimer >= 0.033) {
+            this.syncTimer = 0;
+            this.broadcastStateSync();
+          }
+        }
+      } else {
+        this.updateHUD();
+      }
+      return;
+    }
+
+    // 2c. Direct WASD / Arrow Keyboard Movement for Player-Controlled Unit
+    const controlled = this.input.selectedUnit;
+    if (controlled && controlled.isAlive && controlled.canAct) {
+      const moveVec = this.input.getMoveVector();
+      if (moveVec.x !== 0 || moveVec.y !== 0) {
+        const moveScale = controlled.state === UnitState.Charging ? 0.68 : 1.0;
+        const stepDist = Math.max(16, controlled.speed * moveScale * 0.14);
+        const tx = Math.max(20, Math.min(this.width - 20, controlled.x + moveVec.x * stepDist));
+        const ty = Math.max(20, Math.min(this.height - 20, controlled.y + moveVec.y * stepDist));
+
+        if (controlled.state !== UnitState.Charging) {
+          controlled.moveTo(tx, ty);
+        } else {
+          // Smooth sidestep while charging RMB throw
+          controlled.x = Math.max(20, Math.min(this.width - 20, controlled.x + moveVec.x * controlled.speed * moveScale * dt));
+          controlled.y = Math.max(20, Math.min(this.height - 20, controlled.y + moveVec.y * controlled.speed * moveScale * dt));
+          controlled.targetX = controlled.x;
+          controlled.targetY = controlled.y;
+          controlled.walkAnim += dt;
+        }
+
+        if (this.network.isConnected && !this.network.isHost) {
+          this.guestMoveSyncTimer += dt;
+          if (this.guestMoveSyncTimer >= 0.05) {
+            this.guestMoveSyncTimer = 0;
+            this.network.send({
+              type: 'INPUT_MOVE',
+              unitId: controlled.id,
+              tx,
+              ty
+            });
+          }
+        }
+      } else if (controlled.state === UnitState.Moving && !controlled.isBot) {
+        // Stop cleanly when WASD / Arrow keys are released
+        controlled.targetX = controlled.x;
+        controlled.targetY = controlled.y;
+        if (!controlled.onIce) {
+          controlled.vx = 0;
+          controlled.vy = 0;
+          controlled.state = UnitState.Idle;
+        }
+      }
+    }
 
     if (isAuthoritative) {
       const iceBounds = this.currentMap.hasIce ? this.currentMap.iceBounds : undefined;
@@ -1328,27 +1571,54 @@ export class Game {
       }
 
       // 6. Update Snowballs and Collisions
+      const applyHighArcSplash = (sb: Snowball, directUnit?: Unit): void => {
+        if (sb.splashRadius <= 0) return;
+        const enemies = sb.ownerTeam === 'player' ? this.enemyUnits : this.playerUnits;
+        for (const eu of enemies) {
+          if (!eu.isAlive || eu === directUnit) continue;
+          const d = Math.hypot(eu.x - sb.cx, eu.y - sb.groundY);
+          if (d <= sb.splashRadius + eu.radius) {
+            const splashRes = eu.takeHit(1);
+            const dx = eu.x - sb.cx;
+            const dy = eu.y - sb.groundY;
+            const dist = Math.hypot(dx, dy) || 1;
+            const impVx = (dx / dist) * 120;
+            const impVy = (dy / dist) * 120;
+            if (splashRes.lostHat) this.assets.spawnFlyingHat(eu.x, eu.y, eu.team, impVx, impVy, eu.role as any);
+            if (splashRes.lostBootSide) this.assets.spawnFlyingBoot(eu.x, eu.y, eu.team, splashRes.lostBootSide, impVx, impVy);
+            if (splashRes.knockedOut) {
+              this.handleUnitKnockout(eu, impVx, impVy);
+            }
+          }
+        }
+      };
+
       for (const sb of this.snowballs) {
         if (sb.dead) continue;
         sb.update(dt, this.currentMap.windSpeed);
         if (sb.dead) {
-          // Snowball landed on snow terrain -> soft white splash + 4-6 powdery particles
-          this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, sb.isMega);
+          // Snowball landed on snow terrain -> soft white splash + 4-6 powdery particles (+ splash if RMB charged)
+          this.assets.spawnSnowPuff(sb.cx, sb.groundY, sb.isHighArc ? 8 : 5, sb.isMega || sb.isHighArc);
+          if (sb.isHighArc || sb.isMega) {
+            applyHighArcSplash(sb);
+          }
           continue;
         }
 
-        // Check Obstacle Collisions
+        // Check Obstacle Collisions (High-arc RMB shots fly over intermediate low igloos/walls while high!)
         for (const obs of this.obstacles) {
           if (obs.destroyed) continue;
+          if (sb.isHighArc && sb.cz > 42 && !(obs instanceof PineTree)) continue;
           if (obs.checkSnowballHit(sb.cx, sb.groundY, sb.radius)) {
             sb.dead = true;
             obs.hit(sb.damage);
-            if (sb.isMega) {
+            if (sb.isMega || sb.isHighArc) {
               this.sound.playMegaHit();
-              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 24, true);
+              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 10, true);
+              applyHighArcSplash(sb);
             } else {
               this.sound.playCrumble();
-              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 12, false);
+              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, false);
             }
             break;
           }
@@ -1376,12 +1646,13 @@ export class Game {
             const hitVx = (sb.ex - sb.sx) / (sb.duration || 1);
             const hitVy = (sb.ey - sb.sy) / (sb.duration || 1);
 
-            if (sb.isMega) {
+            if (sb.isMega || sb.isHighArc) {
               this.sound.playMegaHit();
-              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 26, true);
+              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 10, true);
+              applyHighArcSplash(sb, u);
             } else {
               this.sound.playHit();
-              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 14, false);
+              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, false);
             }
 
             if (hitRes.stunned) {
@@ -1401,28 +1672,7 @@ export class Game {
 
             // Knocked Out: Hat and Boots pop off and fly through the air!
             if (hitRes.knockedOut) {
-              this.assets.spawnDeathFlyingItems(u.x, u.y, u.team, u.role as any, hitVx, hitVy);
-              this.assets.spawnSnowPuff(u.x, u.y, 22, false);
-
-              u.corpseTimer = 60;
-              u.snowAccum   = 0;
-              this.fallenUnits.push(u);
-              if (u.team === 'player') {
-                this.playerUnits = this.playerUnits.filter(p => p !== u);
-              } else {
-                this.enemyUnits = this.enemyUnits.filter(e => e !== u);
-              }
-
-              if (this.mode === 'horde' && u.team === 'enemy') {
-                this.hordeDirector.incrementScore();
-              }
-            }
-
-            // Auto-switch selection if current selected unit was knocked out
-            if (!this.input.selectedUnit || !this.input.selectedUnit.isAlive) {
-              const myTeam = this.network.isConnected && !this.network.isHost ? 'enemy' : 'player';
-              const mySquad = myTeam === 'player' ? this.playerUnits : this.enemyUnits;
-              this.input.selectedUnit = mySquad.find(p => p.isAlive && !p.isBot) || mySquad.find(p => p.isAlive) || null;
+              this.handleUnitKnockout(u, hitVx, hitVy);
             }
 
             break;
@@ -1430,19 +1680,21 @@ export class Game {
         }
 
         // Check Snowball Hits on Segmented Snow Barriers
-        // Outgoing friendly fire ignores team's own barriers completely!
+        // Outgoing friendly fire ignores team's own barriers completely; high-arc RMB shots fly over!
         if (!sb.dead && this.snowBarriers.length > 0) {
           for (const barrier of this.snowBarriers) {
             if (barrier.team === sb.ownerTeam) continue;
+            if (sb.isHighArc && sb.cz > 42) continue;
             if (barrier.checkSnowballHit(sb.cx, sb.groundY, sb.cz, sb.radius)) {
               sb.dead = true;
               barrier.hit(sb.damage);
-              if (sb.isMega) {
+              if (sb.isMega || sb.isHighArc) {
                 this.sound.playMegaHit();
-                this.assets.spawnSnowPuff(sb.cx, sb.groundY, 20, true);
+                this.assets.spawnSnowPuff(sb.cx, sb.groundY, 10, true);
+                applyHighArcSplash(sb);
               } else {
                 this.sound.playCrumble();
-                this.assets.spawnSnowPuff(sb.cx, sb.groundY, 12, false);
+                this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, false);
               }
               break;
             }
@@ -1682,6 +1934,73 @@ export class Game {
         }
       }
 
+      // 6f. Interactive Hazard: Giant Rolling Snowball (Лавина — every 25-40s down No Man's Land)
+      this.avalanche.update(dt, this.height, {
+        onWarningStart: () => {
+          this.sound.playCannonFire();
+        },
+        onTrailChunk: (ax, ay, ar) => {
+          this.assets.spawnAvalancheChunks(ax, ay, ar, false);
+        },
+        onShatter: (ax, ay) => {
+          this.sound.playCannonExplosion();
+          this.assets.spawnAvalancheChunks(ax, ay, this.avalanche.radius, true);
+        }
+      });
+
+      if (this.avalanche.state === 'rolling') {
+        const ax = this.avalanche.x;
+        const ay = this.avalanche.y;
+        const ar = this.avalanche.radius;
+
+        // 1. Crush any unit (ally, enemy, or bot) caught in its path!
+        const allLiving = [...this.playerUnits, ...this.enemyUnits];
+        for (const u of allLiving) {
+          if (!u.isAlive || this.avalanche.hitUnitIds.has(u.id)) continue;
+          const dist = Math.hypot(u.x - ax, u.y - ay);
+          if (dist < ar + u.radius) {
+            this.avalanche.hitUnitIds.add(u.id);
+            const dx = u.x - ax;
+            const dy = u.y - ay + 40;
+            const dNorm = Math.hypot(dx, dy) || 1;
+            const impVx = (dx / dNorm) * 190;
+            const impVy = (dy / dNorm) * 190;
+
+            const hitRes = u.takeHit(3);
+            this.sound.playMegaHit();
+            this.assets.spawnSnowPuff(u.x, u.y, 10, true);
+            if (hitRes.lostHat) this.assets.spawnFlyingHat(u.x, u.y, u.team, impVx, impVy, u.role as any);
+            if (hitRes.lostBootSide) this.assets.spawnFlyingBoot(u.x, u.y, u.team, hitRes.lostBootSide, impVx, impVy);
+            if (hitRes.lostArmSide) this.assets.spawnFlyingArm(u.x, u.y, u.team, hitRes.lostArmSide, impVx, impVy);
+            if (hitRes.knockedOut) {
+              this.handleUnitKnockout(u, impVx, impVy);
+            }
+          }
+        }
+
+        // 2. Break any destructible igloo (Snowbank) or SnowBarrier it rolls over!
+        for (const obs of this.obstacles) {
+          if (obs.destroyed || !(obs instanceof Snowbank)) continue;
+          const cx = Math.max(obs.x, Math.min(ax, obs.x + obs.width));
+          const cy = Math.max(obs.y, Math.min(ay, obs.y + obs.height));
+          if (Math.hypot(ax - cx, ay - cy) < ar) {
+            obs.hit(99);
+            this.sound.playCrumble();
+            this.assets.spawnAvalancheChunks(obs.x + obs.width / 2, obs.y + obs.height / 2, 24, false);
+          }
+        }
+        for (const barrier of this.snowBarriers) {
+          if (barrier.destroyed) continue;
+          const cx = Math.max(barrier.x, Math.min(ax, barrier.x + barrier.width));
+          const cy = Math.max(barrier.y, Math.min(ay, barrier.y + barrier.height));
+          if (Math.hypot(ax - cx, ay - cy) < ar) {
+            barrier.hit(99);
+            this.sound.playCrumble();
+            this.assets.spawnAvalancheChunks(barrier.x + barrier.width / 2, barrier.y + barrier.height / 2, 20, false);
+          }
+        }
+      }
+
       // 7. Check Win/Loss Condition
       this.checkEndCondition();
       this.updateHUD();
@@ -1693,6 +2012,35 @@ export class Game {
           this.syncTimer = 0;
           this.broadcastStateSync();
         }
+      }
+    }
+  }
+
+  private handleUnitKnockout(u: Unit, hitVx: number, hitVy: number): void {
+    this.assets.spawnDeathFlyingItems(u.x, u.y, u.team, u.role as any, hitVx, hitVy);
+    this.assets.spawnSnowPuff(u.x, u.y, 12, false);
+
+    u.corpseTimer = 60;
+    u.snowAccum = 0;
+    this.fallenUnits.push(u);
+    if (u.team === 'player') {
+      this.playerUnits = this.playerUnits.filter(p => p !== u);
+    } else {
+      this.enemyUnits = this.enemyUnits.filter(e => e !== u);
+    }
+
+    if (this.mode === 'horde' && u.team === 'enemy') {
+      this.hordeDirector.incrementScore();
+    }
+
+    // Auto-switch control to another living ally if player-controlled unit was knocked out
+    if (!this.input.selectedUnit || !this.input.selectedUnit.isAlive) {
+      const myTeam = this.network.isConnected && !this.network.isHost ? 'enemy' : 'player';
+      const mySquad = (myTeam === 'player' ? this.playerUnits : this.enemyUnits).filter(p => p.isAlive);
+      if (mySquad.length > 0) {
+        this.selectControlledUnit(mySquad[0]);
+      } else {
+        this.input.selectedUnit = null;
       }
     }
   }
@@ -1731,7 +2079,8 @@ export class Game {
         groundY: Math.round(sb.groundY * 10) / 10,
         dead: sb.dead,
         ownerTeam: sb.ownerTeam,
-        isMega: sb.isMega
+        isMega: sb.isMega,
+        isHighArc: sb.isHighArc
       })),
       obstacles: this.obstacles.map(o => {
         const isTree = o instanceof PineTree;
@@ -1769,7 +2118,12 @@ export class Game {
       isHordeMode: this.mode === 'horde',
       cannonRedHp: this.playerCannon ? this.playerCannon.hp : undefined,
       cannonGreenHp: this.enemyCannon ? this.enemyCannon.hp : undefined,
-      nextReinforcementTimer: this.mode === 'defense_line' ? Math.ceil(this.defenseDirector.reinforcementTimer) : undefined
+      nextReinforcementTimer: this.mode === 'defense_line' ? Math.ceil(this.defenseDirector.reinforcementTimer) : undefined,
+      matchPhase: this.matchPhase,
+      placementTimer: Math.round(this.placementTimer * 10) / 10,
+      hostReady: this.hostReady,
+      guestReady: this.guestReady,
+      avalanche: this.avalanche.toSyncData()
     };
 
     this.network.send({
@@ -1866,10 +2220,26 @@ export class Game {
     if (this.playerCountEl) this.playerCountEl.textContent = pCount.toString();
     if (this.enemyCountEl) this.enemyCountEl.textContent = eCount.toString();
 
-    // Floating Capsule Center Pill (mode-aware timer/reserves)
+    // Placement Phase Ready Button & Countdown
+    const isGuest = this.network.isConnected && !this.network.isHost;
+    const myReady = isGuest ? this.guestReady : this.hostReady;
+    if (this.btnReadyEl) {
+      if (this.matchPhase === 'placement') {
+        this.btnReadyEl.classList.remove('hidden');
+        this.btnReadyEl.classList.toggle('confirmed', myReady);
+        this.btnReadyEl.textContent = myReady ? '⏳ Очікування...' : '✅ Готовий!';
+      } else {
+        this.btnReadyEl.classList.add('hidden');
+      }
+    }
+
+    // Floating Capsule Center Pill (Placement countdown OR mode-aware timer/reserves)
     if (this.spawnBadgeEl && this.spawnTimerEl) {
       this.spawnBadgeEl.classList.remove('hidden');
-      if (this.mode === 'solo' || this.mode === 'team') {
+      if (this.matchPhase === 'placement') {
+        const sec = Math.max(0, Math.ceil(this.placementTimer));
+        this.spawnTimerEl.textContent = `00:${sec.toString().padStart(2, '0')}`;
+      } else if (this.mode === 'solo' || this.mode === 'team') {
         this.spawnTimerEl.textContent = `${Math.max(0, this.spawnTimer).toFixed(1)}s`;
       } else if (this.mode === 'trench_warfare') {
         this.spawnTimerEl.textContent = `${this.trenchDirector.alliedTickets} | ${this.trenchDirector.formattedCountdown} | ${this.trenchDirector.enemyTickets}`;
@@ -1947,6 +2317,15 @@ export class Game {
   private render(): void {
     const ctx = this.ctx;
     const map = this.currentMap;
+
+    // Apply Avalanche Rumble Screen Shake
+    const shake = this.avalanche.shakeIntensity;
+    ctx.save();
+    if (shake > 0) {
+      const sx = (Math.random() - 0.5) * shake * 2;
+      const sy = (Math.random() - 0.5) * shake * 2;
+      ctx.translate(sx, sy);
+    }
 
     // 1. Soft Cozy Snow Surface Gradient (#E3EEF8 to #F4F9FD)
     const grad = ctx.createLinearGradient(0, 0, 0, this.height);
@@ -2254,6 +2633,26 @@ export class Game {
     // 8. Snow Particles & Explosion Puffs
     this.assets.drawParticles(ctx);
 
+    // 8b. Interactive Hazard: Giant Rolling Snowball & Warning Banner
+    if (this.avalanche.state === 'warning') {
+      this.assets.drawAvalancheWarning(ctx, this.avalanche.laneX, this.height, this.avalanche.warningTimer);
+    } else if (this.avalanche.state === 'rolling') {
+      this.assets.drawAvalancheBall(
+        ctx,
+        this.avalanche.x,
+        this.avalanche.y,
+        this.avalanche.radius,
+        this.avalanche.angle
+      );
+    }
+
+    // 8c. Pre-Battle Placement Zone Boundary & Hint
+    if (this.matchPhase === 'placement') {
+      const myTeam = this.network.isConnected && !this.network.isHost ? 'enemy' : 'player';
+      const bounds = this.getPlacementBounds(myTeam);
+      this.assets.drawPlacementZone(ctx, bounds, myTeam, this.placementTimer);
+    }
+
     // 9. Ambient Falling Snowflakes
     ctx.save();
     ctx.fillStyle = '#ffffff';
@@ -2278,5 +2677,7 @@ export class Game {
       }
       ctx.restore();
     }
+
+    ctx.restore(); // end camera shake transform
   }
 }
