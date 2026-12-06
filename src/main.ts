@@ -2,6 +2,7 @@
 // Connects UI controls (Difficulty Selector, Mode Selector, P2P Room Management) with Game Engine
 
 import { Game } from './core/Game';
+import { LeaderboardEntry, LeaderboardService, MatchStats } from './network/LeaderboardService';
 import { AIDifficulty, GameMode } from './types';
 import './style.css';
 
@@ -224,10 +225,262 @@ function bootstrapGame(): void {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && rulesModal && !rulesModal.classList.contains('hidden')) {
-      closeRulesModal();
+    if (e.key === 'Escape') {
+      if (rulesModal && !rulesModal.classList.contains('hidden')) {
+        closeRulesModal();
+      }
+      if (leaderboardModal && !leaderboardModal.classList.contains('hidden')) {
+        closeLeaderboardModal();
+      }
     }
   });
+
+  // 9. Firebase Firestore Global Leaderboard & Match Stats Modal
+  const leaderboard = new LeaderboardService();
+  const btnLeaderboard = document.getElementById('btnLeaderboard');
+  const leaderboardModal = document.getElementById('leaderboardModal');
+  const btnCloseLeaderboard = document.getElementById('btnCloseLeaderboard');
+  const btnRefreshLeaderboard = document.getElementById('btnRefreshLeaderboard');
+  const lbTableBody = document.getElementById('lbTableBody');
+  const lbPlayerNameInput = document.getElementById('lbPlayerNameInput') as HTMLInputElement | null;
+  const btnSubmitCurrentScore = document.getElementById('btnSubmitCurrentScore') as HTMLButtonElement | null;
+  const lbSubmitStatus = document.getElementById('lbSubmitStatus');
+  const lbFilterRow = document.getElementById('lbFilterRow');
+
+  // Live current match stat elements
+  const statLiveScore = document.getElementById('statLiveScore');
+  const statLiveKills = document.getElementById('statLiveKills');
+  const statLiveAcc = document.getElementById('statLiveAcc');
+  const statLiveTime = document.getElementById('statLiveTime');
+
+  // Career profile elements
+  const profMatches = document.getElementById('profMatches');
+  const profWins = document.getElementById('profWins');
+  const profKills = document.getElementById('profKills');
+  const profBest = document.getElementById('profBest');
+
+  // End-of-match status banner stats & submit elements
+  const bannerStats = document.getElementById('bannerStats');
+  const bannerNameInput = document.getElementById('bannerNameInput') as HTMLInputElement | null;
+  const btnBannerSaveScore = document.getElementById('btnBannerSaveScore') as HTMLButtonElement | null;
+  const bannerSaveStatus = document.getElementById('bannerSaveStatus');
+
+  let cachedEntries: LeaderboardEntry[] = [];
+  let activeModeFilter: string = 'all';
+  let lastEndedMatchStats: MatchStats | null = null;
+
+  const savedName = leaderboard.getSavedPlayerName();
+  if (lbPlayerNameInput && savedName) lbPlayerNameInput.value = savedName;
+  if (bannerNameInput && savedName) bannerNameInput.value = savedName;
+
+  const escapeHtml = (text: string): string =>
+    text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const refreshCareerUI = (): void => {
+    const career = leaderboard.getCareerStats();
+    if (profMatches) profMatches.textContent = String(career.matchesPlayed);
+    if (profWins) profWins.textContent = String(career.wins);
+    if (profKills) profKills.textContent = String(career.totalKills);
+    if (profBest) profBest.textContent = String(career.bestScore);
+  };
+
+  const refreshLiveStatsUI = (): void => {
+    const live = game.getMatchStats('session');
+    if (statLiveScore) statLiveScore.textContent = String(live.score);
+    if (statLiveKills) statLiveKills.textContent = String(live.kills);
+    if (statLiveAcc) statLiveAcc.textContent = `${live.accuracy}%`;
+    if (statLiveTime) statLiveTime.textContent = LeaderboardService.formatDuration(live.durationSec);
+  };
+
+  const renderLeaderboardTable = (): void => {
+    if (!lbTableBody) return;
+    const filtered =
+      activeModeFilter === 'all'
+        ? cachedEntries
+        : cachedEntries.filter((e) => e.mode === activeModeFilter);
+
+    if (filtered.length === 0) {
+      lbTableBody.innerHTML =
+        '<tr><td colspan="6" class="lb-empty">Ще немає записів у цьому режимі. Будь першим!</td></tr>';
+      return;
+    }
+
+    lbTableBody.innerHTML = filtered
+      .slice(0, 15)
+      .map((entry, idx) => {
+        const rankIcon = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}`;
+        const rowClass = idx < 3 ? `lb-row-top-${idx + 1}` : '';
+        return `
+          <tr class="${rowClass}">
+            <td class="lb-rank">${rankIcon}</td>
+            <td class="lb-name">${escapeHtml(entry.playerName)}</td>
+            <td class="lb-score">${entry.score}</td>
+            <td>${entry.kills}</td>
+            <td>${entry.accuracy}%</td>
+            <td class="lb-mode">${LeaderboardService.formatModeLabel(entry.mode)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  };
+
+  const loadLeaderboard = async (): Promise<void> => {
+    if (lbTableBody) {
+      lbTableBody.innerHTML =
+        '<tr><td colspan="6" class="lb-empty">⏳ Завантаження рейтингу з Firebase...</td></tr>';
+    }
+    const res = await leaderboard.fetchTopScores(30);
+    cachedEntries = res.entries;
+    renderLeaderboardTable();
+    if (res.error && lbSubmitStatus) {
+      lbSubmitStatus.textContent = res.error;
+      lbSubmitStatus.className = 'lb-status-msg warn';
+    }
+  };
+
+  const openLeaderboardModal = (): void => {
+    refreshLiveStatsUI();
+    refreshCareerUI();
+    if (lbSubmitStatus) {
+      lbSubmitStatus.textContent = '';
+      lbSubmitStatus.className = 'lb-status-msg';
+    }
+    leaderboardModal?.classList.remove('hidden');
+    void loadLeaderboard();
+  };
+
+  const closeLeaderboardModal = (): void => {
+    leaderboardModal?.classList.add('hidden');
+  };
+
+  if (btnLeaderboard && leaderboardModal) {
+    btnLeaderboard.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openLeaderboardModal();
+    });
+  }
+
+  if (btnCloseLeaderboard) {
+    btnCloseLeaderboard.addEventListener('click', closeLeaderboardModal);
+  }
+
+  if (btnRefreshLeaderboard) {
+    btnRefreshLeaderboard.addEventListener('click', () => {
+      refreshLiveStatsUI();
+      refreshCareerUI();
+      void loadLeaderboard();
+    });
+  }
+
+  if (leaderboardModal) {
+    leaderboardModal.addEventListener('click', (e) => {
+      if (e.target === leaderboardModal) {
+        closeLeaderboardModal();
+      }
+    });
+  }
+
+  if (lbFilterRow) {
+    lbFilterRow.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement).closest('.lb-filter-btn') as HTMLElement | null;
+      if (!target) return;
+      activeModeFilter = target.dataset.mode || 'all';
+      lbFilterRow.querySelectorAll('.lb-filter-btn').forEach((btn) => btn.classList.remove('active'));
+      target.classList.add('active');
+      renderLeaderboardTable();
+    });
+  }
+
+  // Save current live battle score from Leaderboard Modal (works even in endless Classic mode!)
+  if (btnSubmitCurrentScore) {
+    btnSubmitCurrentScore.addEventListener('click', async () => {
+      const name = lbPlayerNameInput?.value.trim() || leaderboard.getSavedPlayerName() || 'Сніговик';
+      const stats = game.getMatchStats('session');
+      if (stats.score <= 0 && stats.kills <= 0 && stats.hits <= 0) {
+        if (lbSubmitStatus) {
+          lbSubmitStatus.textContent = 'Спочатку набери хоча б кілька очок у бою!';
+          lbSubmitStatus.className = 'lb-status-msg warn';
+        }
+        return;
+      }
+
+      btnSubmitCurrentScore.disabled = true;
+      btnSubmitCurrentScore.textContent = '⏳ Збереження...';
+      if (bannerNameInput) bannerNameInput.value = name;
+
+      leaderboard.recordCareerStats(stats);
+      refreshCareerUI();
+      const result = await leaderboard.submitScore(name, stats);
+
+      btnSubmitCurrentScore.disabled = false;
+      btnSubmitCurrentScore.textContent = '💾 Зберегти бій';
+
+      if (lbSubmitStatus) {
+        if (result.source === 'firebase' && result.ok) {
+          lbSubmitStatus.textContent = `✅ Результат (${stats.score} очок) збережено в Firebase!`;
+          lbSubmitStatus.className = 'lb-status-msg ok';
+        } else {
+          lbSubmitStatus.textContent = result.error || 'Збережено локально.';
+          lbSubmitStatus.className = 'lb-status-msg warn';
+        }
+      }
+      await loadLeaderboard();
+    });
+  }
+
+  // Automatic match-end stats summary in Victory/Defeat Status Banner + Firebase save button
+  game.onMatchEnd = (_victory, stats) => {
+    lastEndedMatchStats = stats;
+    leaderboard.recordCareerStats(stats);
+    refreshCareerUI();
+
+    if (bannerStats) {
+      bannerStats.innerHTML = `
+        <span>⭐ <b>${stats.score}</b></span>
+        <span>💥 КО: <b>${stats.kills}</b></span>
+        <span>🎯 <b>${stats.accuracy}%</b></span>
+        <span>⏱️ <b>${LeaderboardService.formatDuration(stats.durationSec)}</b></span>
+      `;
+    }
+    if (bannerSaveStatus) {
+      bannerSaveStatus.textContent = '';
+      bannerSaveStatus.className = 'lb-status-msg';
+    }
+    if (btnBannerSaveScore) {
+      btnBannerSaveScore.disabled = false;
+      btnBannerSaveScore.textContent = '🏆 В рейтинг';
+    }
+  };
+
+  if (btnBannerSaveScore) {
+    btnBannerSaveScore.addEventListener('click', async () => {
+      const stats = lastEndedMatchStats || game.getMatchStats('session');
+      const name = bannerNameInput?.value.trim() || leaderboard.getSavedPlayerName() || 'Сніговик';
+      if (lbPlayerNameInput) lbPlayerNameInput.value = name;
+
+      btnBannerSaveScore.disabled = true;
+      btnBannerSaveScore.textContent = '⏳...';
+
+      const result = await leaderboard.submitScore(name, stats);
+      if (bannerSaveStatus) {
+        if (result.source === 'firebase' && result.ok) {
+          bannerSaveStatus.textContent = '✅ Збережено в глобальний рейтинг Firebase!';
+          bannerSaveStatus.className = 'lb-status-msg ok';
+          btnBannerSaveScore.textContent = '✓ Збережено';
+        } else {
+          bannerSaveStatus.textContent = result.error || 'Збережено локально.';
+          bannerSaveStatus.className = 'lb-status-msg warn';
+          btnBannerSaveScore.disabled = false;
+          btnBannerSaveScore.textContent = '🏆 В рейтинг';
+        }
+      }
+    });
+  }
 }
 
 if (document.readyState === 'loading') {

@@ -105,9 +105,10 @@
           </div>
         </div>
 
-        <!-- Right: Ready Button (Placement Phase) & Ukrainian Rules Modal Trigger -->
+        <!-- Right: Ready Button (Placement Phase), Global Leaderboard & Ukrainian Rules Modal Triggers -->
         <div class="hud-right">
           <button id="btnReady" class="hud-ready-btn hidden" title="Підтвердити розстановку та почати бій">✅ Готовий!</button>
+          <button id="btnLeaderboard" class="hud-rules-btn hud-leaderboard-btn" title="Глобальний рейтинг та статистика">🏆 Рекорди</button>
           <button id="btnRules" class="hud-rules-btn" title="Відкрити правила гри">📖 Правила</button>
         </div>
       </div>
@@ -118,7 +119,80 @@
       <div id="statusBanner" class="status-banner hidden">
         <h2 id="bannerTitle">VICTORY!</h2>
         <p id="bannerDesc">All enemy snow-fighters knocked out.</p>
+        <div id="bannerStats" class="banner-stats"></div>
+        <div class="banner-save-row">
+          <input type="text" id="bannerNameInput" class="lb-name-input" placeholder="Твій нікнейм" maxlength="18" />
+          <button id="btnBannerSaveScore" class="ui-btn save-score-btn">🏆 В рейтинг</button>
+        </div>
+        <span id="bannerSaveStatus" class="lb-status-msg"></span>
         <button id="bannerActionBtn" class="ui-btn primary-btn">Play Again</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Frosted-Glass Global Leaderboard & Match Stats Modal -->
+  <div id="leaderboardModal" class="rules-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="leaderboardModalTitle">
+    <div class="rules-modal-card leaderboard-modal-card">
+      <div class="rules-modal-header">
+        <h2 id="leaderboardModalTitle">🏆 Глобальний рейтинг SnowCraft</h2>
+        <div class="lb-header-actions">
+          <button id="btnRefreshLeaderboard" class="rules-close-btn lb-refresh-btn" aria-label="Оновити рейтинг" title="Оновити з Firebase">🔄</button>
+          <button id="btnCloseLeaderboard" class="rules-close-btn" aria-label="Закрити рейтинг" title="Закрити (Esc)">✖</button>
+        </div>
+      </div>
+
+      <div class="rules-modal-body lb-modal-body">
+        <!-- Current Match Stats & Submit Bar -->
+        <div class="lb-current-card">
+          <div class="lb-current-stats" id="lbCurrentStats">
+            <span>⭐ Очки: <b id="statLiveScore">0</b></span>
+            <span>💥 Нокаути: <b id="statLiveKills">0</b></span>
+            <span>🎯 Влучність: <b id="statLiveAcc">0%</b></span>
+            <span>⏱️ Час: <b id="statLiveTime">00:00</b></span>
+          </div>
+          <div class="lb-submit-row">
+            <input type="text" id="lbPlayerNameInput" class="lb-name-input" placeholder="Введи нікнейм..." maxlength="18" />
+            <button id="btnSubmitCurrentScore" class="ui-btn save-score-btn">💾 Зберегти бій</button>
+          </div>
+          <div id="lbSubmitStatus" class="lb-status-msg"></div>
+        </div>
+
+        <!-- Lifetime Personal Stats Strip -->
+        <div class="lb-profile-strip" id="lbProfileStrip">
+          <span>🎮 Боїв: <b id="profMatches">0</b></span>
+          <span>👑 Перемог: <b id="profWins">0</b></span>
+          <span>❄️ Усього КО: <b id="profKills">0</b></span>
+          <span>🏅 Рекорд: <b id="profBest">0</b></span>
+        </div>
+
+        <!-- Mode Filter Pills -->
+        <div class="lb-filter-row" id="lbFilterRow">
+          <button class="lb-filter-btn active" data-mode="all">Усі</button>
+          <button class="lb-filter-btn" data-mode="solo">❄️ Класика</button>
+          <button class="lb-filter-btn" data-mode="horde">🌊 Horde</button>
+          <button class="lb-filter-btn" data-mode="trench_warfare">🪖 Окопи</button>
+          <button class="lb-filter-btn" data-mode="defense_line">💣 Defense</button>
+          <button class="lb-filter-btn" data-mode="duel">⚔️ Duel</button>
+        </div>
+
+        <!-- Global Top Scores Table -->
+        <div class="lb-table-wrap">
+          <table class="lb-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Гравець</th>
+                <th>Очки</th>
+                <th>КО</th>
+                <th>Влучн.</th>
+                <th>Режим</th>
+              </tr>
+            </thead>
+            <tbody id="lbTableBody">
+              <tr><td colspan="6" class="lb-empty">Завантаження рейтингу з Firebase...</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>
@@ -160,6 +234,28 @@
       </div>
     </div>
   </div>
+
+  <!-- Firebase Firestore Modular CDN Initialization -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import {
+      getFirestore, collection, addDoc, query, orderBy, limit, getDocs
+    } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDmRLBjmXRwZawjaxwJzj7L8SgGUe1Cuhc",
+      authDomain: "snow-craft.firebaseapp.com",
+      projectId: "snow-craft",
+      storageBucket: "snow-craft.firebasestorage.app",
+      messagingSenderId: "774418224027",
+      appId: "1:774418224027:web:b678c4ac631d98264e473e",
+      measurementId: "G-YG93TZVVYK"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    window.db = getFirestore(app);
+    window.fsOps = { collection, addDoc, query, orderBy, limit, getDocs };
+  </script>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

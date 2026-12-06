@@ -8,6 +8,7 @@ import { AssetManager } from '../graphics/AssetManager';
 import { InputHandler } from './Input';
 import { TacticalBotAI } from '../ai/TacticalBotAI';
 import { PeerNetwork } from '../network/PeerNetwork';
+import { MatchStats } from '../network/LeaderboardService';
 import { Unit } from '../entities/Unit';
 import { Snowball } from '../entities/Snowball';
 import { Obstacle, Snowbank, PineTree, StoneWall, Boulder } from '../entities/Obstacle';
@@ -89,6 +90,15 @@ export class Game {
   public hostReady: boolean = false;
   public guestReady: boolean = false;
   public avalanche: AvalancheHazard = new AvalancheHazard();
+
+  // Persistent Match Stats (for Firebase Firestore Leaderboard)
+  public matchElapsedSec: number = 0;
+  public matchKills: number = 0;
+  public matchDeaths: number = 0;
+  public matchHits: number = 0;
+  public matchThrows: number = 0;
+  private matchEndNotified: boolean = false;
+  public onMatchEnd?: (victory: boolean, stats: MatchStats) => void;
 
   // P2P Guest Continuous Input State (Host authoritative + Guest sender)
   private guestInputSendTimer: number = 0;
@@ -460,6 +470,7 @@ export class Game {
       if (unit.team !== this.getLocalTeam()) return;
       unit.facing = targetPos.x >= unit.x ? 1 : -1;
       if (this.network.isConnected && !this.network.isHost) {
+        this.matchThrows++;
         this.guestPendingShoot = true;
         this.sendGuestInputPacket(targetPos.x, targetPos.y, false, true);
         return;
@@ -489,6 +500,7 @@ export class Game {
       if (this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
       if (this.network.isConnected && !this.network.isHost) {
+        this.matchThrows++;
         unit.releaseCharge();
         this.sendGuestInputPacket(this.input.mousePos.x, this.input.mousePos.y, false, false);
         return;
@@ -834,6 +846,12 @@ export class Game {
 
     // Synchronize units
     const remoteIds = new Set(state.units.map(u => u.id));
+    for (const removedRed of this.playerUnits) {
+      if (!remoteIds.has(removedRed.id) && removedRed.isAlive) this.matchKills++;
+    }
+    for (const removedGreen of this.enemyUnits) {
+      if (!remoteIds.has(removedGreen.id) && removedGreen.isAlive) this.matchDeaths++;
+    }
     this.playerUnits = this.playerUnits.filter(u => remoteIds.has(u.id));
     this.enemyUnits = this.enemyUnits.filter(u => remoteIds.has(u.id));
 
@@ -846,6 +864,7 @@ export class Game {
       }
       if (uData.hp < u.hp) {
         u.hpBarTimer = 3.2;
+        if (uData.team === 'player') this.matchHits++;
       }
       u.x = uData.x;
       u.y = uData.y;
@@ -964,6 +983,12 @@ export class Game {
     this.placementTimer = 10.0;
     this.hostReady = false;
     this.guestReady = false;
+    this.matchElapsedSec = 0;
+    this.matchKills = 0;
+    this.matchDeaths = 0;
+    this.matchHits = 0;
+    this.matchThrows = 0;
+    this.matchEndNotified = false;
     this.latestGuestInput = null;
     this.guestPendingShoot = false;
     this.guestWasAiming = false;
@@ -1374,6 +1399,9 @@ export class Game {
       isHighArc
     );
     this.snowballs.push(sb);
+    if (shooter.team === this.getLocalTeam()) {
+      this.matchThrows++;
+    }
   }
 
   /**
@@ -1544,6 +1572,7 @@ export class Game {
     }
 
     // 2c. Direct WASD / Arrow Keyboard Movement & P2P Guest Input Routing
+    this.matchElapsedSec += dt;
     if (this.guestShotCooldown > 0) {
       this.guestShotCooldown = Math.max(0, this.guestShotCooldown - dt);
     }
@@ -1873,6 +1902,9 @@ export class Game {
             }
 
             const hitRes = u.takeHit(sb.damage);
+            if (sb.ownerTeam === this.getLocalTeam()) {
+              this.matchHits++;
+            }
             const hitVx = (sb.ex - sb.sx) / (sb.duration || 1);
             const hitVy = (sb.ey - sb.sy) / (sb.duration || 1);
 
@@ -2259,6 +2291,12 @@ export class Game {
       this.enemyUnits = this.enemyUnits.filter(e => e !== u);
     }
 
+    if (u.team !== this.getLocalTeam()) {
+      this.matchKills++;
+    } else {
+      this.matchDeaths++;
+    }
+
     if (this.mode === 'horde' && u.team === 'enemy') {
       this.hordeDirector.incrementScore();
     }
@@ -2536,12 +2574,42 @@ export class Game {
     }
   }
 
+  public getMatchStats(result: 'victory' | 'defeat' | 'session' = 'session'): MatchStats {
+    const accuracy =
+      this.matchThrows > 0
+        ? Math.min(100, Math.round((this.matchHits / this.matchThrows) * 100))
+        : 0;
+    const diffMult = this.difficulty === 'hard' ? 1.5 : this.difficulty === 'normal' ? 1.2 : 1.0;
+    const hordeBonus = this.mode === 'horde' ? this.hordeDirector.score * 40 : 0;
+    const victoryBonus = result === 'victory' ? 300 : 0;
+    const rawScore = this.matchKills * 100 + this.matchHits * 15 + accuracy * 2 + hordeBonus + victoryBonus;
+    const score = Math.round(rawScore * diffMult);
+
+    return {
+      kills: this.matchKills,
+      deaths: this.matchDeaths,
+      hits: this.matchHits,
+      throws: this.matchThrows,
+      accuracy,
+      durationSec: Math.round(this.matchElapsedSec),
+      score,
+      mode: this.mode,
+      difficulty: this.difficulty,
+      result
+    };
+  }
+
   private showStatusBanner(victory: boolean, title: string, desc: string): void {
     if (!this.statusBannerEl || !this.bannerTitleEl || !this.bannerDescEl) return;
     this.bannerTitleEl.textContent = title;
     this.bannerDescEl.textContent = desc;
     this.statusBannerEl.className = victory ? 'status-banner' : 'status-banner defeat';
     this.statusBannerEl.classList.remove('hidden');
+
+    if (!this.matchEndNotified) {
+      this.matchEndNotified = true;
+      this.onMatchEnd?.(victory, this.getMatchStats(victory ? 'victory' : 'defeat'));
+    }
   }
 
   private render(): void {
