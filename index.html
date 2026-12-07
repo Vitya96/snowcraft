@@ -13,8 +13,11 @@
   <meta name="description" content="Грайте в Сніжки онлайн безкоштовно прямо в браузері! Зимова битва 1 на 1 з друзями: тактика, укриття, медики, снігові катапульти та глобальна таблиця рекордів." />
   <meta name="keywords" content="сніжки онлайн, гра сніжки, битва в сніжки, сніжки браузерна гра, сніжки грати з друзями, snowcraft, snowcraft online, snowball fight, play snowball fight online, io games winter, снежки онлайн, игра снежки, играть в снежки онлайн, снежки мультиплеер, зимние мини игры, браузерні ігри онлайн, зимові ігри, сніжки 2 гравці" />
   <meta name="robots" content="index, follow" />
-  <meta name="theme-color" content="#b8daf5" />
+  <meta name="theme-color" content="#0a1128" />
   <link rel="canonical" href="https://snow-craft.web.app/" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800;900&family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet" />
 
   <!-- Open Graph / Social Preview -->
   <meta property="og:type" content="game" />
@@ -63,14 +66,107 @@
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
-  <!-- Cozy Winter Animated Falling CSS Snowflakes Background -->
-  <div class="winter-snowflakes" aria-hidden="true">
-    <span class="flake">❄</span><span class="flake">❅</span><span class="flake">❆</span>
-    <span class="flake">❄</span><span class="flake">❅</span><span class="flake">❄</span>
-    <span class="flake">❆</span><span class="flake">❄</span><span class="flake">❅</span>
-    <span class="flake">❄</span><span class="flake">❆</span><span class="flake">❅</span>
-    <span class="flake">❄</span><span class="flake">❅</span><span class="flake">❆</span>
-    <span class="flake">❄</span>
+  <!-- Northern Lights Subtle Sky Glow & Twinkling Stars (Hardware-Accelerated, Non-Interactive) -->
+  <div class="winter-aurora" aria-hidden="true"></div>
+
+  <!-- Winter Wonderland Layered Pine Trees & Rolling Snowbanks Background (Bottom & Sides) -->
+  <div class="winter-landscape" aria-hidden="true">
+    <svg class="winter-trees-svg" viewBox="0 0 1600 420" preserveAspectRatio="xMidYMax slice" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="driftFar" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#8bb8da" stop-opacity="0.48" />
+          <stop offset="100%" stop-color="#2c4b68" stop-opacity="0.72" />
+        </linearGradient>
+        <linearGradient id="driftMid" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#c6e4fb" stop-opacity="0.72" />
+          <stop offset="100%" stop-color="#5d89b0" stop-opacity="0.86" />
+        </linearGradient>
+        <linearGradient id="driftFront" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#eef7ff" stop-opacity="0.92" />
+          <stop offset="100%" stop-color="#b5d7f2" stop-opacity="0.96" />
+        </linearGradient>
+        <linearGradient id="pineDark" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#173a4c" />
+          <stop offset="100%" stop-color="#0b1f2e" />
+        </linearGradient>
+        <linearGradient id="pineMid" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e4d5c" />
+          <stop offset="100%" stop-color="#0e2938" />
+        </linearGradient>
+      </defs>
+
+      <!-- Distant snowy hills -->
+      <path d="M0,340 Q240,265 520,315 T1080,305 T1600,320 L1600,420 L0,420 Z" fill="url(#driftFar)" />
+
+      <!-- Left side tall snowy pine silhouettes -->
+      <g fill="url(#pineDark)">
+        <polygon points="48,95 6,250 90,250" />
+        <polygon points="48,145 -8,295 104,295" />
+        <polygon points="48,200 -18,350 114,350" />
+        <polygon points="122,140 82,270 162,270" />
+        <polygon points="122,195 72,330 172,330" />
+        <polygon points="196,215 162,330 230,330" />
+        <polygon points="265,255 236,345 294,345" />
+      </g>
+      <!-- Snow caps on left pines -->
+      <g fill="#d9f0ff" opacity="0.72">
+        <polygon points="48,95 32,150 48,140 64,150" />
+        <polygon points="122,140 107,188 122,179 137,188" />
+        <polygon points="196,215 184,254 196,247 208,254" />
+      </g>
+
+      <!-- Right side tall snowy pine silhouettes -->
+      <g fill="url(#pineDark)">
+        <polygon points="1552,90 1510,250 1594,250" />
+        <polygon points="1552,145 1496,300 1608,300" />
+        <polygon points="1552,202 1486,355 1618,355" />
+        <polygon points="1474,142 1434,272 1514,272" />
+        <polygon points="1474,198 1424,334 1524,334" />
+        <polygon points="1398,218 1364,332 1432,332" />
+        <polygon points="1328,258 1298,348 1358,348" />
+      </g>
+      <!-- Snow caps on right pines -->
+      <g fill="#d9f0ff" opacity="0.72">
+        <polygon points="1552,90 1536,148 1552,138 1568,148" />
+        <polygon points="1474,142 1459,190 1474,181 1489,190" />
+        <polygon points="1398,218 1386,256 1398,249 1410,256" />
+      </g>
+
+      <!-- Midground undulating snowbank -->
+      <path d="M0,355 Q260,315 540,352 T1120,348 T1600,336 L1600,420 L0,420 Z" fill="url(#driftMid)" />
+
+      <!-- Foreground cozy pine silhouettes peeking along left/right edges -->
+      <g fill="url(#pineMid)">
+        <polygon points="82,215 44,335 120,335" />
+        <polygon points="82,265 34,380 130,380" />
+        <polygon points="1518,218 1480,338 1556,338" />
+        <polygon points="1518,268 1470,382 1566,382" />
+      </g>
+      <g fill="#eef7ff" opacity="0.82">
+        <polygon points="82,215 68,260 82,251 96,260" />
+        <polygon points="1518,218 1504,262 1518,253 1532,262" />
+      </g>
+
+      <!-- Soft moonlit foreground snowdrift -->
+      <path d="M0,384 Q220,352 470,386 T990,384 T1410,368 T1600,380 L1600,420 L0,420 Z" fill="url(#driftFront)" />
+    </svg>
+  </div>
+
+  <!-- Pure CSS Smooth Falling Snowflakes (44 Particles Populated Deterministically — pointer-events: none) -->
+  <div class="winter-snowflakes" id="winterSnowflakes" aria-hidden="true"></div>
+
+  <!-- Top Viewport Decorative Spruce Garland & Animated Glowing Fairy Lights -->
+  <div class="top-garland" aria-hidden="true">
+    <div class="garland-boughs"></div>
+    <ul class="garland-bulbs">
+      <li class="bulb red"></li><li class="bulb gold"></li><li class="bulb green"></li><li class="bulb blue"></li>
+      <li class="bulb red"></li><li class="bulb gold"></li><li class="bulb green"></li><li class="bulb blue"></li>
+      <li class="bulb red"></li><li class="bulb gold"></li><li class="bulb green"></li><li class="bulb blue"></li>
+      <li class="bulb red"></li><li class="bulb gold"></li><li class="bulb green"></li><li class="bulb blue"></li>
+      <li class="bulb red"></li><li class="bulb gold"></li><li class="bulb green"></li><li class="bulb blue"></li>
+      <li class="bulb red"></li><li class="bulb gold"></li><li class="bulb green"></li><li class="bulb blue"></li>
+      <li class="bulb red"></li><li class="bulb gold"></li><li class="bulb green"></li><li class="bulb blue"></li>
+    </ul>
   </div>
 
   <div id="app">
@@ -85,12 +181,14 @@
         </div>
 
         <div class="header-controls">
-          <select id="battleSizeSelect" class="ui-select battle-size-select" title="Режим битви (масштаб загонів)">
-            <option value="classic" selected>⚔️ Класичний (3 vs 3)</option>
-            <option value="platoon">🪖 Тактичний взвод (10 vs 10)</option>
-            <option value="horde_swarm">🌊 Снігова орда (20 vs 200)</option>
-            <option value="custom">⚙️ Кастомний (1–50 vs 1–250)</option>
-          </select>
+          <span class="snow-cap-wrap">
+            <select id="battleSizeSelect" class="ui-select battle-size-select" title="Режим битви (масштаб загонів)">
+              <option value="classic" selected>⚔️ Класичний (3 vs 3)</option>
+              <option value="platoon">🪖 Тактичний взвод (10 vs 10)</option>
+              <option value="horde_swarm">🌊 Снігова орда (20 vs 200)</option>
+              <option value="custom">⚙️ Кастомний (1–50 vs 1–250)</option>
+            </select>
+          </span>
 
           <select id="difficultySelect" class="ui-select" title="Складність ботів">
             <option value="easy">🟢 Easy</option>
@@ -137,7 +235,7 @@
           </div>
 
           <button id="soundBtn" class="ui-btn icon-btn" title="Звук">🔊</button>
-          <button id="restartBtn" class="ui-btn primary-btn" title="Перезапустити бій">↺</button>
+          <button id="restartBtn" class="ui-btn primary-btn snow-cap-btn" title="Перезапустити бій">↺</button>
         </div>
       </header>
 
@@ -153,7 +251,7 @@
           <input type="range" id="enemiesCountSlider" min="1" max="250" value="30" />
           <b id="enemiesCountVal">30</b>
         </label>
-        <button id="btnApplyCustomSquad" class="ui-btn primary-btn">🚀 Почати бій</button>
+        <button id="btnApplyCustomSquad" class="ui-btn primary-btn snow-cap-btn">🚀 Почати бій</button>
       </div>
 
       <!-- Separate Top Status Bar (Scores, Timer, P2P, Ready, Leaderboard, Rules) -->
@@ -161,7 +259,7 @@
         <!-- Left: P2P Controls -->
         <div class="hud-left" id="p2pToolbar">
           <div class="p2p-group">
-            <button id="btnCreateRoom" class="hud-p2p-btn create-btn" title="Створити P2P кімнату">+ P2P Room</button>
+            <button id="btnCreateRoom" class="hud-p2p-btn create-btn snow-cap-btn" title="Створити P2P кімнату">+ P2P Room</button>
             <input type="text" id="joinCodeInput" class="hud-code-input" placeholder="CODE" maxlength="6" />
             <button id="btnJoinRoom" class="hud-p2p-btn join-btn">Join</button>
           </div>
@@ -196,9 +294,9 @@
 
         <!-- Right: Ready Button (Placement Phase), Global Leaderboard & Ukrainian Rules Modal Triggers -->
         <div class="hud-right">
-          <button id="btnReady" class="hud-ready-btn hidden" title="Підтвердити розстановку та почати бій">✅ Готовий!</button>
-          <button id="btnLeaderboard" class="hud-rules-btn hud-leaderboard-btn" title="Глобальний рейтинг та статистика">🏆 Рекорди</button>
-          <button id="btnRules" class="hud-rules-btn" title="Відкрити правила гри">📖 Правила</button>
+          <button id="btnReady" class="hud-ready-btn snow-cap-btn hidden" title="Підтвердити розстановку та почати бій">✅ Готовий!</button>
+          <button id="btnLeaderboard" class="hud-rules-btn hud-leaderboard-btn snow-cap-btn" title="Глобальний рейтинг та статистика">🏆 Рекорди</button>
+          <button id="btnRules" class="hud-rules-btn snow-cap-btn" title="Відкрити правила гри">📖 Правила</button>
         </div>
       </div>
 
@@ -214,9 +312,8 @@
       </div>
     </div>
 
-    <!-- Festive Pine-Garland Framed Battlefield Stage (Starts Strictly Below Menu — 0px Overlap) -->
-    <div class="garland-frame">
-      <div class="garland-lights garland-top" aria-hidden="true"></div>
+    <!-- Frosted Ice-Glass Framed Battlefield Stage (Starts Strictly Below Menu — 0px Overlap) -->
+    <div class="frost-canvas-frame">
       <div class="canvas-wrapper">
         <canvas id="gameCanvas" width="1280" height="720"></canvas>
 
@@ -227,13 +324,12 @@
           <div id="bannerStats" class="banner-stats"></div>
           <div class="banner-save-row">
             <input type="text" id="bannerNameInput" class="lb-name-input" placeholder="Твій нікнейм" maxlength="18" />
-            <button id="btnBannerSaveScore" class="ui-btn save-score-btn">🏆 Зберегти рекорд</button>
+            <button id="btnBannerSaveScore" class="ui-btn save-score-btn snow-cap-btn">🏆 Зберегти рекорд</button>
           </div>
           <span id="bannerSaveStatus" class="lb-status-msg"></span>
-          <button id="bannerActionBtn" class="ui-btn primary-btn">↺ Грати знову</button>
+          <button id="bannerActionBtn" class="ui-btn primary-btn snow-cap-btn">↺ Грати знову</button>
         </div>
       </div>
-      <div class="garland-lights garland-bottom" aria-hidden="true"></div>
     </div>
   </div>
 

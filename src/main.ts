@@ -6,7 +6,40 @@ import { LeaderboardEntry, LeaderboardService, MatchStats } from './network/Lead
 import { AIDifficulty, BattleSizePreset, GameMode } from './types';
 import './style.css';
 
+function initHolidaySnowflakes(): void {
+  const container = document.getElementById('winterSnowflakes');
+  if (!container || container.childElementCount > 0) return;
+
+  const frag = document.createDocumentFragment();
+  const count = 44;
+  for (let i = 0; i < count; i++) {
+    const flake = document.createElement('span');
+    flake.className = 'snow-dot';
+    // Deterministic pseudo-random distribution for even, natural snowfall across the full viewport
+    const seed1 = ((i * 73 + 19) % 97) / 97;
+    const seed2 = ((i * 41 + 11) % 89) / 89;
+    const seed3 = ((i * 29 + 7) % 83) / 83;
+    const leftPct = (i / count) * 100 + (seed1 - 0.5) * 2.2;
+    const sizePx = (2 + seed2 * 4).toFixed(1); // 2px to 6px
+    const opacity = (0.38 + seed3 * 0.54).toFixed(2); // 0.38 to 0.92
+    const duration = (9.5 + seed1 * 9.5).toFixed(2); // 9.5s to 19.0s
+    const delay = (-seed2 * 18).toFixed(2);
+    const sway = ((i % 2 === 0 ? 1 : -1) * (14 + seed3 * 28)).toFixed(1);
+
+    flake.style.left = `${Math.max(0.5, Math.min(99.5, leftPct)).toFixed(2)}%`;
+    flake.style.setProperty('--size', `${sizePx}px`);
+    flake.style.setProperty('--op', opacity);
+    flake.style.setProperty('--dur', `${duration}s`);
+    flake.style.setProperty('--delay', `${delay}s`);
+    flake.style.setProperty('--sway', `${sway}px`);
+    frag.appendChild(flake);
+  }
+  container.appendChild(frag);
+}
+
 function bootstrapGame(): void {
+  initHolidaySnowflakes();
+
   const canvas = document.getElementById('gameCanvas') as HTMLCanvasElement;
   if (!canvas) {
     console.error('Canvas element #gameCanvas not found');
