@@ -45,6 +45,8 @@ export interface UnitRenderData {
   isDisguised?: boolean;
   isSlipping?: boolean;
   hasEarmuffBuff?: boolean;
+  legInjuryTimer?: number;
+  armInjuryTimer?: number;
 }
 
 export interface CorpseRenderData {
@@ -810,13 +812,15 @@ export class AssetManager {
       ctx.restore();
     }
 
-    // 4. Boots (or Woolen Socks if Knocked Out / lost boots!)
+    // 4. Boots (or Woolen Socks / Bandaged Limping Foot on Leg Injury!)
     const bootsCount = u.bootsCount !== undefined ? u.bootsCount : (isKnockedOut ? 0 : 2);
-    const isLimping = bootsCount === 1 && !isKnockedOut;
+    const hasLegInjury = (u.legInjuryTimer ?? 0) > 0 && !isKnockedOut;
+    const hasArmInjury = (u.armInjuryTimer ?? 0) > 0 && !isKnockedOut;
+    const isLimping = (bootsCount === 1 || hasLegInjury) && !isKnockedOut;
     const isMovingVisual = u.state === UnitState.Moving || isCrawling;
     const limpSpeed = isLimping ? 13.5 : 10;
     const legOffset = isMovingVisual ? Math.sin(u.walkAnim * limpSpeed) * 5 : 0;
-    const hopY = (isLimping && isMovingVisual) ? -Math.abs(Math.sin(u.walkAnim * limpSpeed)) * 8.5 : 0;
+    const hopY = (isLimping && isMovingVisual) ? -Math.abs(Math.sin(u.walkAnim * limpSpeed)) * (hasLegInjury ? 7.2 : 8.5) : 0;
 
     // Draw Left Foot
     if (bootsCount >= 2 && !isKnockedOut) {
@@ -910,10 +914,34 @@ export class AssetManager {
       ctx.fillRect(-2.6, 0.5, 5.2, 2);
     }
 
-    // 5b. Arms & Chunky Mittens (or Comical Missing Arm Stitch Patches / Gunner Stance)
+    // 5b. Arms & Chunky Mittens (or Helpless Waving Arms on Arm Injury / Gunner Stance)
     const mittenColor = isPlayer ? '#FDE4E4' : '#DCFCE7';
     const mittenStroke = isPlayer ? '#871B1B' : '#165730';
-    if (u.isManningGun && !isKnockedOut) {
+    if (hasArmInjury) {
+      // Helplessly waving frozen/dislocated arms!
+      const wave = Math.sin(Date.now() * 0.02 + u.x * 0.05) * 0.45;
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(side * 12, -2);
+        ctx.rotate(side * (-2.1 + wave));
+        ctx.fillStyle = jacketColor;
+        ctx.strokeStyle = darkTrim;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(-2.5, 0, 5.2, 10, 2.5);
+        ctx.fill();
+        ctx.stroke();
+        // Icy-blue chilled mitten waving helplessly
+        ctx.fillStyle = '#bae6fd';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(0, 11, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (u.isManningGun && !isKnockedOut) {
       ctx.fillStyle = jacketColor;
       ctx.strokeStyle = darkTrim;
       ctx.lineWidth = 1.5;
@@ -1283,6 +1311,92 @@ export class AssetManager {
       ctx.arc(u.facing * 11, -6 + drip * 9, 2.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+    }
+
+    // 8c. Localized Limb Injury Icons Above Head (Leg Limp = bandaged foot, Arm Injury = cold blue snowflake/sling)
+    if ((hasLegInjury || hasArmInjury) && !isKnockedOut) {
+      const bob = Math.sin(Date.now() * 0.009) * 2.2;
+      const baseY = isSelected ? -82 + bob : -48 + bob;
+      const both = hasLegInjury && hasArmInjury;
+
+      if (hasLegInjury) {
+        const ix = both ? -11 : 0;
+        const ratio = Math.min(1, (u.legInjuryTimer ?? 0) / 4.0);
+        ctx.save();
+        ctx.translate(ix, baseY);
+        // Circular warm bandage badge + draining timer ring
+        ctx.fillStyle = 'rgba(255, 250, 235, 0.96)';
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Wrapped/bandaged foot icon
+        ctx.fillStyle = '#fef3c7';
+        ctx.strokeStyle = '#92400e';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.roundRect(-3.5, -5, 4.5, 7, 1.5);
+        ctx.roundRect(-3.5, 0, 8.5, 4, 1.5);
+        ctx.fill();
+        ctx.stroke();
+        // Red bandage cross-wrap
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-3, -2); ctx.lineTo(1, 1);
+        ctx.moveTo(1, -2); ctx.lineTo(-3, 1);
+        ctx.stroke();
+
+        // Draining progress arc
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (hasArmInjury) {
+        const ix = both ? 11 : 0;
+        const ratio = Math.min(1, (u.armInjuryTimer ?? 0) / 3.5);
+        ctx.save();
+        ctx.translate(ix, baseY);
+        // Cold icy-blue snowflake / arm sling badge
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.96)';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp 6-spoke cold blue snowflake
+        ctx.strokeStyle = '#0369a1';
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = 'round';
+        for (let k = 0; k < 3; k++) {
+          const a = (k * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * -5.2, Math.sin(a) * -5.2);
+          ctx.lineTo(Math.cos(a) * 5.2, Math.sin(a) * 5.2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(0, 0, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Draining progress arc
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11.2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // 9. Stunned Visual: Orbiting Stars (e.g. catapult landing or deep-snow trip!)

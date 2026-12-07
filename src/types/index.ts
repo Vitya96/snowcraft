@@ -21,6 +21,8 @@ export type ObstacleType = 'snowbank' | 'pinetree' | 'wall' | 'rock';
 
 export type GameMode = 'solo' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
 
+export type BattleSizePreset = 'classic' | 'platoon' | 'horde_swarm' | 'custom';
+
 export type MatchPhase = 'placement' | 'combat';
 
 export interface AvalancheSyncData {
@@ -140,6 +142,9 @@ export interface UnitSyncData {
   boulderCooldown?: number;
   icePatchCooldown?: number;
   thermosCooldown?: number;
+  // Localized Limb Injuries (Leg 4s -60% speed, Arm 3.5s no throwing)
+  legInjuryTimer?: number;
+  armInjuryTimer?: number;
 }
 
 export interface PlayerSnowWall {

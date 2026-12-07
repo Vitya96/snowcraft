@@ -271,9 +271,12 @@ export class TacticalBotAI {
 
         const friendlySquad = (allies.length > 0 ? allies : bots).filter(a => a.isAlive && a.team === bot.team);
         const wounded = friendlySquad
-          .filter(a => a.id !== bot.id && a.hp < a.maxHp * 0.92)
+          .filter(a => a.id !== bot.id && (a.hp < a.maxHp * 0.92 || a.hasLegInjury || a.hasArmInjury))
           .sort((a, b) => {
             if (a.isCrawling !== b.isCrawling) return a.isCrawling ? -1 : 1;
+            const aInj = a.hasLegInjury || a.hasArmInjury ? 1 : 0;
+            const bInj = b.hasLegInjury || b.hasArmInjury ? 1 : 0;
+            if (aInj !== bInj) return bInj - aInj;
             return (a.hp / a.maxHp) - (b.hp / b.maxHp);
           });
 
@@ -322,10 +325,16 @@ export class TacticalBotAI {
         this.evaluateAnticipation(bot, ctx, aliveTargets, params);
       }
 
-      // 7. Unit Charging / Throw State
+      // 7. Unit Charging / Throw State (immediately cancelled if unit has localized Arm Injury!)
       if (bot.state === UnitState.Charging) {
-        this.handleChargingState(dt, bot, ctx, params, onThrow);
-        return;
+        if (!bot.canThrow) {
+          bot.chargePower = 0;
+          bot.aimTarget = null;
+          bot.state = UnitState.Idle;
+        } else {
+          this.handleChargingState(dt, bot, ctx, params, onThrow);
+          return;
+        }
       }
 
       // 8. Low-HP Panic & Kiting (<35% HP)

@@ -217,9 +217,9 @@ export class InputHandler {
       return;
     }
 
-    // 3. Right Mouse Button (ПКМ): Hold to charge Parabolic Mortar Throw!
+    // 3. Right Mouse Button (ПКМ): Hold to charge Parabolic Mortar Throw! (Disabled during Arm Injury)
     if (button === 2) {
-      if (this.selectedUnit && this.selectedUnit.canAct && !this.selectedUnit.isShielding) {
+      if (this.selectedUnit && this.selectedUnit.canThrow && !this.selectedUnit.isShielding) {
         this.isChargingRMB = true;
         this.onStartCharge?.(this.selectedUnit, pos);
       }
@@ -227,15 +227,15 @@ export class InputHandler {
     }
 
     // 4. Left Mouse Button (ЛКМ):
-    //    - Click wounded ally while controlling Medic -> throw Medic Hot Thermos!
+    //    - Click wounded/injured ally while controlling Medic -> throw Medic Hot Thermos!
     //    - Click another healthy ally -> switch controlled unit
     //    - Rapid triple-click -> Shotgun burst spray of 3 slush balls!
-    //    - Single click -> Quick flat 15 HP snowball
+    //    - Single click -> Quick flat 15 HP snowball (Disabled during Arm Injury)
     if (button === 0) {
       const clicked = this.getUnitAtPos?.(pos) || null;
       if (clicked && clicked.team === this.allowedTeam && clicked.isAlive && clicked !== this.selectedUnit) {
         if (
-          (this.selectedUnit?.role === 'medic' && clicked.hp < clicked.maxHp) ||
+          (this.selectedUnit?.role === 'medic' && (clicked.hp < clicked.maxHp || clicked.hasLegInjury || clicked.hasArmInjury)) ||
           clicked.isCrawling
         ) {
           this.onMedicThermos?.({ x: clicked.x, y: clicked.y });
@@ -245,7 +245,7 @@ export class InputHandler {
         return;
       }
 
-      if (this.selectedUnit && this.selectedUnit.canAct) {
+      if (this.selectedUnit && this.selectedUnit.canThrow) {
         const now = performance.now();
         this.lmbClickTimestamps = this.lmbClickTimestamps.filter((t) => now - t <= 650);
         this.lmbClickTimestamps.push(now);
@@ -308,7 +308,7 @@ export class InputHandler {
     }
 
     if (this.isChargingRMB && this.selectedUnit) {
-      if (!this.selectedUnit.canAct || this.selectedUnit.isShielding) {
+      if (!this.selectedUnit.canThrow || this.selectedUnit.isShielding) {
         this.isChargingRMB = false;
         return;
       }

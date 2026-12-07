@@ -12,6 +12,7 @@ export interface HitResult {
   lostHat: boolean;
   lostBootSide: 'left' | 'right' | null;
   lostArmSide: 'left' | 'right' | null;
+  injury?: 'leg' | 'arm' | null;
 }
 
 export class Unit {
@@ -80,6 +81,15 @@ export class Unit {
   public boulderCooldown: number = 0;   // Q key (12s)
   public icePatchCooldown: number = 0;  // X key (8s)
   public thermosCooldown: number = 0;   // F key (5s)
+
+  // Localized Limb Injuries (28% chance on hit):
+  // - Leg Injury: -60% movement speed for 4.0s
+  // - Arm Injury: cannot throw snowballs for 3.5s
+  public legInjuryTimer: number = 0;
+  public armInjuryTimer: number = 0;
+
+  // Staggered Swarm AI throw timer (0.5-2.0s jitter for 20v200 battles)
+  public swarmThrowTimer: number = 0.5 + Math.random() * 1.8;
 
   // Corpse persistence (horde mode)
   public corpseTimer: number = 0;
@@ -156,10 +166,45 @@ export class Unit {
     return Math.max(0, Math.min(1, 1 - this.buildWallTimer / this.buildWallDuration));
   }
 
+  public get hasLegInjury(): boolean {
+    return this.legInjuryTimer > 0;
+  }
+
+  public get hasArmInjury(): boolean {
+    return this.armInjuryTimer > 0;
+  }
+
+  public get canThrow(): boolean {
+    return this.canAct && !this.hasArmInjury;
+  }
+
+  public inflictLegInjury(duration: number = 4.0): void {
+    this.legInjuryTimer = Math.max(this.legInjuryTimer, duration);
+    this.speed = this.effectiveSpeed;
+    this.say('🦶 Нога підвернулась!', 1.4);
+  }
+
+  public inflictArmInjury(duration: number = 3.5): void {
+    this.armInjuryTimer = Math.max(this.armInjuryTimer, duration);
+    if (this.state === UnitState.Charging) {
+      this.chargePower = 0;
+      this.aimTarget = null;
+      this.state = this.isCrawling ? UnitState.Crawling : UnitState.Idle;
+    }
+    this.say('❄️ Рука замерзла!', 1.4);
+  }
+
+  public cureInjuries(): void {
+    this.legInjuryTimer = 0;
+    this.armInjuryTimer = 0;
+    this.speed = this.effectiveSpeed;
+  }
+
   public get effectiveSpeed(): number {
     let spd = this.baseSpeed;
     if (this.bootsCount === 1) spd *= 0.5;       // Hopping on one foot at half speed!
     else if (this.bootsCount === 0) spd *= 0.42;
+    if (this.hasLegInjury) spd *= 0.4;           // Localized Leg Injury: -60% speed for 4s!
     if (this.inSnowDrift) spd *= 0.62;           // Deep snow drift drag
     if (this.isCrawling) spd *= 0.42;            // Wounded crawl speed
     if (this.isShielding) spd *= 0.5;            // 50% speed drop while holding Ice/Sled Shield
@@ -268,6 +313,8 @@ export class Unit {
     this.hp = Math.min(this.maxHp, this.hp + amount);
     this.hpBarTimer = 3.2;
     this.isTripped = false;
+    // Medic thermos & campfire heal immediately cures active leg/arm injuries!
+    this.cureInjuries();
     // Immediately end crawling & freezing/stunned states if healed!
     if (this.state === UnitState.Stunned) {
       this.stunTimer = 0;
@@ -366,7 +413,7 @@ export class Unit {
   }
 
   public startCharge(aimPos: Vector2D): void {
-    if (!this.canAct) return;
+    if (!this.canThrow) return;
     this.state = UnitState.Charging;
     this.chargePower = 0.05;
     this.aimTarget = aimPos;
@@ -488,6 +535,18 @@ export class Unit {
 
     this.syncCrawlingState();
 
+    // 28% chance on non-fatal snowball hit to trigger Localized Limb Injury (Leg 4s -60% speed OR Arm 3.5s no throw)
+    let injury: 'leg' | 'arm' | null = null;
+    if (Math.random() < 0.28) {
+      if (Math.random() < 0.5) {
+        this.inflictLegInjury(4.0);
+        injury = 'leg';
+      } else {
+        this.inflictArmInjury(3.5);
+        injury = 'arm';
+      }
+    }
+
     // Heavy RMB hit: strong knockback + brief stun (0.75s)
     // Light LMB hit: NO knockback, NO stun interruption (keeps gameplay snappy!)
     if (isHeavyHit || Math.hypot(knockVx, knockVy) > 10) {
@@ -505,7 +564,8 @@ export class Unit {
         absorbedByShield: false,
         lostHat,
         lostBootSide,
-        lostArmSide
+        lostArmSide,
+        injury
       };
     }
 
@@ -515,7 +575,8 @@ export class Unit {
       absorbedByShield: false,
       lostHat,
       lostBootSide,
-      lostArmSide
+      lostArmSide,
+      injury
     };
   }
 
@@ -532,6 +593,8 @@ export class Unit {
     if (this.boulderCooldown > 0) this.boulderCooldown = Math.max(0, this.boulderCooldown - dt);
     if (this.icePatchCooldown > 0) this.icePatchCooldown = Math.max(0, this.icePatchCooldown - dt);
     if (this.thermosCooldown > 0) this.thermosCooldown = Math.max(0, this.thermosCooldown - dt);
+    if (this.legInjuryTimer > 0) this.legInjuryTimer = Math.max(0, this.legInjuryTimer - dt);
+    if (this.armInjuryTimer > 0) this.armInjuryTimer = Math.max(0, this.armInjuryTimer - dt);
 
     // Sled/Ice Shield 10s recharge timer
     if (this.sledShieldCooldown > 0) {

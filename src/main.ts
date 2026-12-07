@@ -3,7 +3,7 @@
 
 import { Game } from './core/Game';
 import { LeaderboardEntry, LeaderboardService, MatchStats } from './network/LeaderboardService';
-import { AIDifficulty, GameMode } from './types';
+import { AIDifficulty, BattleSizePreset, GameMode } from './types';
 import './style.css';
 
 function bootstrapGame(): void {
@@ -22,6 +22,50 @@ function bootstrapGame(): void {
     difficultySelect.addEventListener('change', () => {
       const diff = difficultySelect.value as AIDifficulty;
       game.setDifficulty(diff);
+    });
+  }
+
+  // 1b. Battle Size / Horde Mode Selector (Classic 3v3, Platoon 10v10, Horde 20v200, Custom Sliders)
+  const battleSizeSelect = document.getElementById('battleSizeSelect') as HTMLSelectElement | null;
+  const customSquadBar = document.getElementById('customSquadBar');
+  const alliesSlider = document.getElementById('alliesCountSlider') as HTMLInputElement | null;
+  const enemiesSlider = document.getElementById('enemiesCountSlider') as HTMLInputElement | null;
+  const alliesValEl = document.getElementById('alliesCountVal');
+  const enemiesValEl = document.getElementById('enemiesCountVal');
+  const btnApplyCustomSquad = document.getElementById('btnApplyCustomSquad');
+
+  if (battleSizeSelect) {
+    battleSizeSelect.value = game.battleSizePreset;
+    battleSizeSelect.addEventListener('change', () => {
+      const preset = battleSizeSelect.value as BattleSizePreset;
+      if (customSquadBar) {
+        customSquadBar.classList.toggle('hidden', preset !== 'custom');
+      }
+      if (preset === 'custom') {
+        const a = parseInt(alliesSlider?.value || '10', 10) || 10;
+        const e = parseInt(enemiesSlider?.value || '30', 10) || 30;
+        game.setBattleSize('custom', a, e);
+      } else {
+        game.setBattleSize(preset);
+      }
+    });
+  }
+
+  if (alliesSlider && alliesValEl) {
+    alliesSlider.addEventListener('input', () => {
+      alliesValEl.textContent = alliesSlider.value;
+    });
+  }
+  if (enemiesSlider && enemiesValEl) {
+    enemiesSlider.addEventListener('input', () => {
+      enemiesValEl.textContent = enemiesSlider.value;
+    });
+  }
+  if (btnApplyCustomSquad) {
+    btnApplyCustomSquad.addEventListener('click', () => {
+      const a = parseInt(alliesSlider?.value || '10', 10) || 10;
+      const e = parseInt(enemiesSlider?.value || '30', 10) || 30;
+      game.setBattleSize('custom', a, e);
     });
   }
 
@@ -326,7 +370,7 @@ function bootstrapGame(): void {
     }
 
     lbTableBody.innerHTML = filtered
-      .slice(0, 15)
+      .slice(0, 10)
       .map((entry, idx) => {
         const rankIcon = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}`;
         const rowClass = idx < 3 ? `lb-row-top-${idx + 1}` : '';
@@ -334,9 +378,9 @@ function bootstrapGame(): void {
           <tr class="${rowClass}">
             <td class="lb-rank">${rankIcon}</td>
             <td class="lb-name">${escapeHtml(entry.playerName)}</td>
-            <td class="lb-score">${entry.score}</td>
-            <td>${entry.kills}</td>
-            <td>${entry.accuracy}%</td>
+            <td class="lb-score">${entry.kills}</td>
+            <td>${LeaderboardService.formatDuration(entry.timeSeconds)}</td>
+            <td>${entry.score}</td>
             <td class="lb-mode">${LeaderboardService.formatModeLabel(entry.mode)}</td>
           </tr>
         `;
@@ -347,9 +391,9 @@ function bootstrapGame(): void {
   const loadLeaderboard = async (): Promise<void> => {
     if (lbTableBody) {
       lbTableBody.innerHTML =
-        '<tr><td colspan="6" class="lb-empty">⏳ Завантаження рейтингу з Firebase...</td></tr>';
+        '<tr><td colspan="6" class="lb-empty">⏳ Завантаження ТОП-10 з Firebase...</td></tr>';
     }
-    const res = await leaderboard.fetchTopScores(30);
+    const res = await leaderboard.fetchTopScores(10);
     cachedEntries = res.entries;
     renderLeaderboardTable();
     if (res.error && lbSubmitStatus) {
@@ -431,14 +475,17 @@ function bootstrapGame(): void {
 
       leaderboard.recordCareerStats(stats);
       refreshCareerUI();
-      const result = await leaderboard.submitScore(name, stats);
+      const result = await leaderboard.saveScore(name, stats);
 
       btnSubmitCurrentScore.disabled = false;
       btnSubmitCurrentScore.textContent = '💾 Зберегти бій';
 
       if (lbSubmitStatus) {
-        if (result.source === 'firebase' && result.ok) {
-          lbSubmitStatus.textContent = `✅ Результат (${stats.score} очок) збережено в Firebase!`;
+        if (!result.qualified) {
+          lbSubmitStatus.textContent = result.error || 'Гарна спроба! Твій результат не увійшов до ТОП-10';
+          lbSubmitStatus.className = 'lb-status-msg warn';
+        } else if (result.source === 'firebase' && result.ok) {
+          lbSubmitStatus.textContent = `✅ Результат (${stats.kills} КО / ${LeaderboardService.formatDuration(stats.durationSec)}) у ТОП-10 Firebase!`;
           lbSubmitStatus.className = 'lb-status-msg ok';
         } else {
           lbSubmitStatus.textContent = result.error || 'Збережено локально.';
@@ -489,12 +536,17 @@ function bootstrapGame(): void {
       btnBannerSaveScore.disabled = true;
       btnBannerSaveScore.textContent = '⏳...';
 
-      const result = await leaderboard.submitScore(name, stats);
+      const result = await leaderboard.saveScore(name, stats);
       if (bannerSaveStatus) {
-        if (result.source === 'firebase' && result.ok) {
-          bannerSaveStatus.textContent = '✅ Збережено в глобальний рейтинг Firebase!';
+        if (!result.qualified) {
+          bannerSaveStatus.textContent = result.error || 'Гарна спроба! Твій результат не увійшов до ТОП-10';
+          bannerSaveStatus.className = 'lb-status-msg warn';
+          btnBannerSaveScore.disabled = false;
+          btnBannerSaveScore.textContent = '🏆 Зберегти рекорд';
+        } else if (result.source === 'firebase' && result.ok) {
+          bannerSaveStatus.textContent = '✅ Збережено в ТОП-10 Firebase!';
           bannerSaveStatus.className = 'lb-status-msg ok';
-          btnBannerSaveScore.textContent = '✓ Збережено';
+          btnBannerSaveScore.textContent = '✓ У ТОП-10';
         } else {
           bannerSaveStatus.textContent = result.error || 'Збережено локально.';
           bannerSaveStatus.className = 'lb-status-msg warn';

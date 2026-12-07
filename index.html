@@ -85,6 +85,13 @@
         </div>
 
         <div class="header-controls">
+          <select id="battleSizeSelect" class="ui-select battle-size-select" title="Режим битви (масштаб загонів)">
+            <option value="classic" selected>⚔️ Класичний (3 vs 3)</option>
+            <option value="platoon">🪖 Тактичний взвод (10 vs 10)</option>
+            <option value="horde_swarm">🌊 Снігова орда (20 vs 200)</option>
+            <option value="custom">⚙️ Кастомний (1–50 vs 1–250)</option>
+          </select>
+
           <select id="difficultySelect" class="ui-select" title="Складність ботів">
             <option value="easy">🟢 Easy</option>
             <option value="normal" selected>🟡 Normal</option>
@@ -133,6 +140,21 @@
           <button id="restartBtn" class="ui-btn primary-btn" title="Перезапустити бій">↺</button>
         </div>
       </header>
+
+      <!-- Custom Squad Size Sliders (Shown Only When 'Кастомний' Battle Size Is Active) -->
+      <div id="customSquadBar" class="custom-squad-bar hidden">
+        <label class="squad-slider-group">
+          <span>🔴 Союзники:</span>
+          <input type="range" id="alliesCountSlider" min="1" max="50" value="10" />
+          <b id="alliesCountVal">10</b>
+        </label>
+        <label class="squad-slider-group">
+          <span>🟢 Вороги:</span>
+          <input type="range" id="enemiesCountSlider" min="1" max="250" value="30" />
+          <b id="enemiesCountVal">30</b>
+        </label>
+        <button id="btnApplyCustomSquad" class="ui-btn primary-btn">🚀 Почати бій</button>
+      </div>
 
       <!-- Separate Top Status Bar (Scores, Timer, P2P, Ready, Leaderboard, Rules) -->
       <div class="top-status-bar" id="floatingHud">
@@ -219,7 +241,7 @@
   <div id="leaderboardModal" class="rules-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="leaderboardModalTitle">
     <div class="rules-modal-card leaderboard-modal-card">
       <div class="rules-modal-header">
-        <h2 id="leaderboardModalTitle">🏆 Глобальний рейтинг SnowCraft</h2>
+        <h2 id="leaderboardModalTitle">🏆 ТОП-10 Рейтинг SnowCraft</h2>
         <div class="lb-header-actions">
           <button id="btnRefreshLeaderboard" class="rules-close-btn lb-refresh-btn" aria-label="Оновити рейтинг" title="Оновити з Firebase">🔄</button>
           <button id="btnCloseLeaderboard" class="rules-close-btn" aria-label="Закрити рейтинг" title="Закрити (Esc)">✖</button>
@@ -267,9 +289,9 @@
               <tr>
                 <th>#</th>
                 <th>Гравець</th>
-                <th>Очки</th>
                 <th>КО</th>
-                <th>Влучн.</th>
+                <th>Час</th>
+                <th>Очки</th>
                 <th>Режим</th>
               </tr>
             </thead>
@@ -311,21 +333,23 @@
         </section>
 
         <section class="rules-section">
-          <h3>🛡️ Укриття, зброя та тактика</h3>
+          <h3>🩹 Травми кінцівок та масштаб битв</h3>
           <p>
-            <strong>Снігові іглу та мішки:</strong> витримують 3+ влучання; <strong>ялинки</strong> неруйнівні; <strong>кулемети</strong> стріляють лише зі стрільцем у слоті.<br />
-            <strong>Тактика:</strong> інженери ремонтують зруйновані стіни, флангери обходять укриття, а в окопному режимі перемагає команда, що виснажить резерви ворога.
+            <strong>🦶 Пошкодження ноги (4с):</strong> швидкість руху падає на 60%, боєць кульгає.<br />
+            <strong>❄️ Пошкодження руки (3.5с):</strong> боєць не може кидати сніжки, безпомічно розмахує руками.<br />
+            <strong>☕ Лікування:</strong> базове багаття або термос Медика миттєво виліковують будь-які травми!<br />
+            <strong>🌊 Масштаб битви:</strong> обирай 3×3, Взвод 10×10, Снігову орду 20×200 або Кастомні слайдери у верхньому меню.
           </p>
         </section>
       </div>
     </div>
   </div>
 
-  <!-- Firebase Firestore Modular CDN Initialization -->
+  <!-- Firebase Firestore Modular CDN Initialization (with deleteDoc & doc for Top-10 retention) -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
     import {
-      getFirestore, collection, addDoc, query, orderBy, limit, getDocs
+      getFirestore, collection, addDoc, query, orderBy, limit, getDocs, deleteDoc, doc
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
     const firebaseConfig = {
@@ -340,7 +364,7 @@
 
     const app = initializeApp(firebaseConfig);
     window.db = getFirestore(app);
-    window.fsOps = { collection, addDoc, query, orderBy, limit, getDocs };
+    window.fsOps = { collection, addDoc, query, orderBy, limit, getDocs, deleteDoc, doc };
   </script>
 
   <script type="module" src="/src/main.ts"></script>

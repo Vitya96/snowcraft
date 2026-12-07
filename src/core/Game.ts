@@ -24,7 +24,7 @@ import { MachineGunNest } from '../entities/MachineGunNest';
 import { TrenchDirector } from '../trench/TrenchDirector';
 import { AvalancheHazard } from '../entities/AvalancheBall';
 import { ThermosProjectile } from '../entities/ThermosProjectile';
-import { AIDifficulty, AIRole, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, HollowSnowman, IceBoulderData, MapDefinition, MatchPhase, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
+import { AIDifficulty, AIRole, BattleSizePreset, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, HollowSnowman, IceBoulderData, MapDefinition, MatchPhase, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
 
 export class Game {
   public canvas: HTMLCanvasElement;
@@ -42,6 +42,11 @@ export class Game {
   public mode: GameMode = 'solo';
   public difficulty: AIDifficulty = 'normal';
   public currentMapId: number = 0;
+
+  // Configurable Battle Size / Horde Mode Selector
+  public battleSizePreset: BattleSizePreset = 'classic';
+  public customAlliesCount: number = 10;
+  public customEnemiesCount: number = 30;
 
   public playerUnits: Unit[] = [];
   public enemyUnits: Unit[] = [];
@@ -491,11 +496,11 @@ export class Game {
       }
     };
 
-    // 1. LMB Instant Quick-Throw (15 HP flat trajectory toward mouse cursor)
+    // 1. LMB Instant Quick-Throw (15 HP flat trajectory — disabled on Arm Injury!)
     this.input.onQuickThrow = (unit, targetPos) => {
       if (this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
-      if (unit.isShielding) return;
+      if (unit.isShielding || !unit.canThrow) return;
       this.releaseUnitDisguise(unit);
       unit.facing = targetPos.x >= unit.x ? 1 : -1;
       if (this.network.isConnected && !this.network.isHost) {
@@ -511,7 +516,7 @@ export class Game {
     this.input.onBurstThrow = (unit, targetPos) => {
       if (this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
-      if (unit.isShielding) return;
+      if (unit.isShielding || !unit.canThrow) return;
       this.releaseUnitDisguise(unit);
       unit.facing = targetPos.x >= unit.x ? 1 : -1;
       if (this.network.isConnected && !this.network.isHost) {
@@ -523,11 +528,11 @@ export class Game {
       this.triggerBurstSpray(unit, targetPos.x, targetPos.y);
     };
 
-    // 2. RMB Start Charge (Parabolic Mortar Throw)
+    // 2. RMB Start Charge (Parabolic Mortar Throw — disabled on Arm Injury!)
     this.input.onStartCharge = (unit, aimPos) => {
       if (this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
-      if (unit.isShielding) return;
+      if (unit.isShielding || !unit.canThrow) return;
       this.releaseUnitDisguise(unit);
       unit.startCharge(aimPos);
       if (this.network.isConnected && !this.network.isHost) {
@@ -1027,6 +1032,8 @@ export class Game {
       if (uData.boulderCooldown !== undefined) u.boulderCooldown = uData.boulderCooldown;
       if (uData.icePatchCooldown !== undefined) u.icePatchCooldown = uData.icePatchCooldown;
       if (uData.thermosCooldown !== undefined) u.thermosCooldown = uData.thermosCooldown;
+      if (uData.legInjuryTimer !== undefined) u.legInjuryTimer = uData.legInjuryTimer;
+      if (uData.armInjuryTimer !== undefined) u.armInjuryTimer = uData.armInjuryTimer;
 
       // Preserve smooth local RMB charging arc on Guest's own controlled Green unit
       const preserveLocalAim =
@@ -1445,7 +1452,7 @@ export class Game {
       if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
       if (this.trenchHUDEl) this.trenchHUDEl.classList.add('hidden');
     } else {
-      // === CLASSIC SNOWCRAFT + TRENCHES + COMBAT MEDIC (1280x720) ===
+      // === CONFIGURABLE SQUAD BATTLE + TRENCHES + COMBAT MEDICS (1280x720) ===
       this.playerCannon = null;
       this.enemyCannon = null;
       this.mortarSnowballs = [];
@@ -1454,7 +1461,7 @@ export class Game {
       this.fallenUnits = [];
       this.spawnTimer = 8.0;
 
-      // Parapets / Snow Barriers along trenches with >= 68px gaps (1.5x+ unit hitbox width!)
+      // Parapets / Snow Barriers along trenches with >= 68px gaps
       this.snowBarriers = [
         new SnowBarrier(1, 'player', 222, 82, 20, 96, 6),
         new SnowBarrier(2, 'player', 222, 248, 20, 108, 6),
@@ -1467,40 +1474,34 @@ export class Game {
         new SnowBarrier(8, 'enemy', 1038, 590, 20, 72, 6)
       ];
 
-      // 4v4 Squads inside the trenches: 1 Human + 2 Fighters + 1 Combat Medic per team!
-      this.playerUnits = [
-        new Unit(1, 'player', 165, 165),
-        new Unit(2, 'player', 165, 295),
-        new Unit(3, 'player', 165, 425),
-        new Unit(4, 'player', 165, 545)
-      ];
-      this.enemyUnits = [
-        new Unit(5, 'enemy', 1115, 165),
-        new Unit(6, 'enemy', 1115, 295),
-        new Unit(7, 'enemy', 1115, 425),
-        new Unit(8, 'enemy', 1115, 545)
-      ];
+      const { allies: alliesCount, enemies: enemiesCount } = this.getSquadCounts();
+      this.playerUnits = this.spawnSquadFormation('player', alliesCount, 1);
+      this.enemyUnits = this.spawnSquadFormation('enemy', enemiesCount, alliesCount + 1);
+      this.nextUnitId = alliesCount + enemiesCount + 10;
 
-      // Red Squad: Unit 2 human player; Unit 4 is Combat Medic!
-      this.playerUnits[0].isBot = true;
-      this.playerUnits[0].difficulty = this.difficulty;
-      this.playerUnits[1].isBot = false;
-      this.playerUnits[2].isBot = true;
-      this.playerUnits[2].difficulty = this.difficulty;
-      this.playerUnits[3].isBot = true;
-      this.playerUnits[3].role = 'medic';
-      this.playerUnits[3].difficulty = this.difficulty;
+      // Select human-controlled Red unit (middle of first column) & Medics
+      const humanRedIdx = Math.min(Math.floor(alliesCount / 2), this.playerUnits.length - 1);
+      const redMedicStep = alliesCount <= 5 ? alliesCount : Math.max(6, Math.floor(alliesCount / 3));
+      this.playerUnits.forEach((u, i) => {
+        u.isBot = i !== humanRedIdx;
+        u.difficulty = this.difficulty;
+        u.swarmThrowTimer = 0.5 + Math.random() * 2.0; // Staggered jitter
+        if (i !== humanRedIdx && (i === this.playerUnits.length - 1 || (alliesCount >= 10 && i % redMedicStep === 0))) {
+          u.role = 'medic';
+        }
+      });
 
-      // Green Squad: Unit 6 human guest (if connected) or bot; Unit 8 is Combat Medic!
-      this.enemyUnits[0].isBot = true;
-      this.enemyUnits[0].difficulty = this.difficulty;
-      this.enemyUnits[1].isBot = !(this.network.isConnected);
-      this.enemyUnits[1].difficulty = this.difficulty;
-      this.enemyUnits[2].isBot = true;
-      this.enemyUnits[2].difficulty = this.difficulty;
-      this.enemyUnits[3].isBot = true;
-      this.enemyUnits[3].role = 'medic';
-      this.enemyUnits[3].difficulty = this.difficulty;
+      // Green squad: human guest unit if connected, plus Combat Medics & staggered swarm timers
+      const humanGreenIdx = Math.min(Math.floor(enemiesCount / 2), this.enemyUnits.length - 1);
+      const greenMedicStep = enemiesCount <= 5 ? enemiesCount : Math.max(12, Math.floor(enemiesCount / 4));
+      this.enemyUnits.forEach((u, i) => {
+        u.isBot = !(this.network.isConnected && i === humanGreenIdx);
+        u.difficulty = this.difficulty;
+        u.swarmThrowTimer = 0.5 + Math.random() * 2.0; // Prevent simultaneous 200-unit barrage!
+        if (i !== humanGreenIdx && (i === this.enemyUnits.length - 1 || (enemiesCount >= 10 && i % greenMedicStep === 0))) {
+          u.role = 'medic';
+        }
+      });
 
       if (this.hordeHUDEl) this.hordeHUDEl.classList.add('hidden');
       if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
@@ -1531,6 +1532,246 @@ export class Game {
 
     this.updateHUD();
     this.syncDropdowns();
+
+    // Immediately sync new squad layout & placement phase to Guest in P2P
+    if (this.network.isConnected && this.network.isHost) {
+      this.broadcastStateSync();
+    }
+  }
+
+  /**
+   * Returns active squad sizes based on Battle Size Preset (Classic 3v3, Platoon 10v10, Horde 20v200, Custom 1-50 vs 1-250)
+   */
+  public getSquadCounts(): { allies: number; enemies: number } {
+    switch (this.battleSizePreset) {
+      case 'classic':
+        return { allies: 3, enemies: 3 };
+      case 'platoon':
+        return { allies: 10, enemies: 10 };
+      case 'horde_swarm':
+        return { allies: 20, enemies: 200 };
+      case 'custom':
+        return {
+          allies: Math.max(1, Math.min(50, Math.round(this.customAlliesCount))),
+          enemies: Math.max(1, Math.min(250, Math.round(this.customEnemiesCount)))
+        };
+    }
+  }
+
+  public setBattleSize(preset: BattleSizePreset, allies?: number, enemies?: number): void {
+    this.battleSizePreset = preset;
+    if (allies !== undefined) this.customAlliesCount = Math.max(1, Math.min(50, Math.round(allies)));
+    if (enemies !== undefined) this.customEnemiesCount = Math.max(1, Math.min(250, Math.round(enemies)));
+    if (this.mode !== 'solo' && this.mode !== 'team') {
+      this.mode = 'solo';
+    }
+    this.resetGame();
+  }
+
+  /**
+   * Spawns arbitrary squad counts (1 to 250) in neat staggered multi-column formations without clumping
+   */
+  private spawnSquadFormation(team: Team, count: number, startId: number): Unit[] {
+    const units: Unit[] = [];
+    const isRed = team === 'player';
+    const rowsPerCol = count <= 6 ? count : count <= 24 ? 8 : Math.min(18, Math.ceil(Math.sqrt(count * 1.45)));
+    const cols = Math.ceil(count / rowsPerCol);
+
+    const minY = 82;
+    const maxY = this.height - 82;
+    const rowSpan = maxY - minY;
+
+    const baseX = isRed ? 165 : this.width - 165;
+    const colDir = isRed ? 1 : -1;
+    const colSpacing = count > 80 ? 32 : count > 20 ? 38 : 44;
+
+    for (let i = 0; i < count; i++) {
+      const col = Math.floor(i / rowsPerCol);
+      const row = i % rowsPerCol;
+      const inThisCol = Math.min(rowsPerCol, count - col * rowsPerCol);
+      const yFrac = inThisCol === 1 ? 0.5 : row / (inThisCol - 1);
+      const y = minY + yFrac * rowSpan + ((col % 2) * 10 - 5);
+
+      // Keep small squads nicely inside the trenches; spread massive swarms cleanly across their half!
+      let x: number;
+      if (cols === 1) {
+        x = baseX;
+      } else {
+        const startOffset = isRed ? -Math.min(95, (cols - 1) * colSpacing * 0.35) : Math.min(95, (cols - 1) * colSpacing * 0.35);
+        x = baseX + startOffset + colDir * col * colSpacing;
+        x = Math.max(48, Math.min(this.width - 48, x));
+      }
+
+      const u = new Unit(startId + i, team, x, Math.max(56, Math.min(this.height - 56, y)));
+      units.push(u);
+    }
+
+    return units;
+  }
+
+  /**
+   * High-Performance 60 FPS Swarm AI (activated automatically when total living units > 50)
+   * Uses O(N) spatial-grid separation + direct linear vector targeting + 0.5-2.0s staggered throw jitter!
+   */
+  private updateSwarmAI(dt: number): void {
+    const allLiving: Unit[] = [];
+    const livingRed: Unit[] = [];
+    const livingGreen: Unit[] = [];
+
+    for (const u of this.playerUnits) {
+      if (u.isAlive) {
+        allLiving.push(u);
+        livingRed.push(u);
+      }
+    }
+    for (const u of this.enemyUnits) {
+      if (u.isAlive) {
+        allLiving.push(u);
+        livingGreen.push(u);
+      }
+    }
+
+    if (livingRed.length === 0 || livingGreen.length === 0) return;
+
+    // 1. Build O(N) spatial hash grid (cellSize = 44px) for fast local separation
+    const cellSize = 44;
+    const grid = new Map<number, Unit[]>();
+    for (const u of allLiving) {
+      const cx = Math.floor(u.x / cellSize);
+      const cy = Math.floor(u.y / cellSize);
+      const key = cx * 1000 + cy;
+      let cell = grid.get(key);
+      if (!cell) {
+        cell = [];
+        grid.set(key, cell);
+      }
+      cell.push(u);
+    }
+
+    const visibleRed = livingRed.filter(u => !u.isDisguised);
+    const visibleGreen = livingGreen.filter(u => !u.isDisguised);
+    const maxActiveSnowballs = 145;
+
+    for (const bot of allLiving) {
+      if (!bot.isBot || !bot.canAct) continue;
+
+      // Wounded Crawl (<20% HP): retreat slowly toward friendly base
+      if (bot.isCrawling) {
+        bot.targetX = bot.team === 'player' ? 105 : this.width - 105;
+        bot.targetY = Math.max(80, Math.min(this.height - 80, bot.y));
+        bot.state = UnitState.Crawling;
+        bot.facing = bot.team === 'player' ? 1 : -1;
+        continue;
+      }
+
+      const allies = bot.team === 'player' ? livingRed : livingGreen;
+      const enemies = bot.team === 'player' ? visibleGreen : visibleRed;
+      if (enemies.length === 0) continue;
+
+      // Medic Swarm AI: approach nearest injured/wounded ally and throw hot thermos
+      if (bot.role === 'medic') {
+        let patient: Unit | null = null;
+        let bestDist = Infinity;
+        for (let i = 0; i < allies.length; i++) {
+          const a = allies[i];
+          if (a === bot) continue;
+          if (a.hp < a.maxHp * 0.85 || a.hasLegInjury || a.hasArmInjury) {
+            const d = Math.hypot(a.x - bot.x, a.y - bot.y);
+            if (d < bestDist) {
+              bestDist = d;
+              patient = a;
+            }
+          }
+        }
+        if (patient) {
+          if (bestDist > 210) {
+            bot.moveTo(patient.x + (bot.team === 'player' ? -40 : 40), patient.y);
+          } else if (bot.medicHealCooldown <= 0) {
+            bot.medicHealCooldown = 2.6 + Math.random() * 0.6;
+            this.throwMedicThermos(bot, patient.x, patient.y);
+          }
+          continue;
+        }
+      }
+
+      // Fast nearest enemy selection (sample up to 16 enemies if enemy list is huge to guarantee O(1) cost!)
+      let target: Unit = enemies[0];
+      let bestDistSq = Infinity;
+      const step = enemies.length > 20 ? Math.max(1, Math.floor(enemies.length / 16)) : 1;
+      const offset = bot.id % step;
+      for (let i = offset; i < enemies.length; i += step) {
+        const e = enemies[i];
+        const dx = e.x - bot.x;
+        const dy = e.y - bot.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          target = e;
+        }
+      }
+
+      const dxT = target.x - bot.x;
+      const dyT = target.y - bot.y;
+      const distT = Math.sqrt(bestDistSq) || 1;
+
+      // Direct linear vector toward target (hold engagement range ~220-340px)
+      let moveX = 0;
+      let moveY = 0;
+      const desiredRange = 230 + (bot.id % 5) * 28;
+      if (distT > desiredRange) {
+        moveX = dxT / distT;
+        moveY = dyT / distT;
+      } else if (distT < 135) {
+        moveX = -(dxT / distT) * 0.65;
+        moveY = -(dyT / distT) * 0.65;
+      }
+
+      // Local spatial-grid separation force so 200 units never stack into a blob!
+      const cx = Math.floor(bot.x / cellSize);
+      const cy = Math.floor(bot.y / cellSize);
+      let sepX = 0;
+      let sepY = 0;
+      for (let gx = cx - 1; gx <= cx + 1; gx++) {
+        for (let gy = cy - 1; gy <= cy + 1; gy++) {
+          const bucket = grid.get(gx * 1000 + gy);
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k++) {
+            const other = bucket[k];
+            if (other === bot) continue;
+            const sx = bot.x - other.x;
+            const sy = bot.y - other.y;
+            const dSq = sx * sx + sy * sy;
+            if (dSq > 0.1 && dSq < 960) { // ~31px separation radius
+              const d = Math.sqrt(dSq);
+              const push = (31 - d) / 31;
+              sepX += (sx / d) * push * 1.45;
+              sepY += (sy / d) * push * 1.45;
+            }
+          }
+        }
+      }
+
+      const fx = moveX + sepX;
+      const fy = moveY + sepY;
+      const fLen = Math.hypot(fx, fy);
+      if (fLen > 0.15) {
+        const tx = Math.max(24, Math.min(this.width - 24, bot.x + (fx / fLen) * 58));
+        const ty = Math.max(24, Math.min(this.height - 24, bot.y + (fy / fLen) * 58));
+        bot.moveTo(tx, ty);
+      }
+
+      // Staggered Throw Cooldowns (0.5 - 2.0s random jitter so 200 enemies don't fire on same frame!)
+      bot.swarmThrowTimer -= dt;
+      if (bot.swarmThrowTimer <= 0) {
+        bot.swarmThrowTimer = 0.85 + 0.5 + Math.random() * 1.5; // 1.35s..2.85s staggered cadence
+        if (bot.canThrow && distT <= 480 && this.snowballs.length < maxActiveSnowballs) {
+          const spread = (Math.random() - 0.5) * 44;
+          const spreadY = (Math.random() - 0.5) * 44;
+          bot.facing = dxT >= 0 ? 1 : -1;
+          this.fireSnowball(bot, target.x + spread, target.y + spreadY, 0.55, false, false, false);
+        }
+      }
+    }
   }
 
   private initSnowParticles(): void {
@@ -2113,18 +2354,18 @@ export class Game {
               }
             }
 
-            // LMB Instant Quick-Throw from Guest
+            // LMB Instant Quick-Throw from Guest (blocked if Arm Injury!)
             if (this.guestPendingShoot) {
               this.guestPendingShoot = false;
-              if (this.guestShotCooldown <= 0 && !guestUnit.isShielding) {
+              if (this.guestShotCooldown <= 0 && !guestUnit.isShielding && guestUnit.canThrow) {
                 this.guestShotCooldown = 0.22;
                 guestUnit.facing = gInput.aim.x >= guestUnit.x ? 1 : -1;
                 this.executeThrow(guestUnit, gInput.aim.x, gInput.aim.y, 0.55, guestUnit.activePowerup, false);
               }
             }
 
-            // RMB Hold-to-Charge & Release Parabolic Mortar Throw from Guest
-            if (gInput.aim.isAiming && !guestUnit.isShielding) {
+            // RMB Hold-to-Charge & Release Parabolic Mortar Throw from Guest (blocked if Arm Injury!)
+            if (gInput.aim.isAiming && !guestUnit.isShielding && guestUnit.canThrow) {
               if (!this.guestWasAiming || guestUnit.state !== UnitState.Charging) {
                 this.releaseUnitDisguise(guestUnit);
                 guestUnit.startCharge({ x: gInput.aim.x, y: gInput.aim.y });
@@ -2150,6 +2391,8 @@ export class Game {
       }
 
       const iceBounds = this.currentMap.hasIce ? this.currentMap.iceBounds : undefined;
+
+      const isSwarmPerfMode = (this.playerUnits.length + this.enemyUnits.length) > 50;
 
       // 3. Update Units + Snow Drifts + Catapults + Christmas Tree Trunk Collision
       const updateUnitWithFootsteps = (u: Unit, isPlayerSide: boolean): void => {
@@ -2333,8 +2576,8 @@ export class Game {
           }
         }
 
-        // Leave subtle footsteps in the snow outside wooden trenches, ice, and flight
-        if (u.isAlive && !u.inTrenchBed && !u.onIce && u.flightZ <= 0) {
+        // Leave subtle footsteps in the snow outside wooden trenches, ice, flight, and massive >50 swarm mode
+        if (!isSwarmPerfMode && u.isAlive && !u.inTrenchBed && !u.onIce && u.flightZ <= 0) {
           const moved = Math.hypot(u.x - prevX, u.y - prevY);
           if (moved > 0.2) {
             u.stepDistAccum += moved;
@@ -2392,13 +2635,14 @@ export class Game {
       }
       this.thermoses = this.thermoses.filter(th => !th.dead);
 
-      // 3c. Permanent Stationary Base Bonfires (+4 HP/sec + instant recovery from snow slow, frost, shivering, lost boot!)
+      // 3c. Permanent Stationary Base Bonfires (+4 HP/sec + instant cure of leg/arm injuries, snow slow, frost, lost boot!)
       for (const fire of this.campfires) {
         if (!fire.isPermanent) fire.life -= dt;
         const allies = fire.team === 'player' ? this.playerUnits : this.enemyUnits;
         for (const ally of allies) {
           if (ally.isAlive && Math.hypot(ally.x - fire.x, ally.y - fire.y) <= fire.radius) {
             if (ally.hp < ally.maxHp) ally.heal(4.0 * dt);
+            else ally.cureInjuries();
             ally.inSnowDrift = false;
             ally.frostBlindTimer = 0;
             if (ally.bootsCount < 2) ally.pickupBoot();
@@ -2488,39 +2732,15 @@ export class Game {
       // Clean up collected power-ups after delay
       this.powerups = this.powerups.filter(p => !p.collected);
 
-      // 5. Update Tactical Bot AI with Power-ups, Wind Compensation, and Medic Healing!
-      const enemyBots = this.enemyUnits.filter(u => u.isBot);
-      this.botAI.update(
-        dt,
-        enemyBots,
-        this.playerUnits,
-        this.obstacles,
-        this.snowballs,
-        this.width,
-        this.height,
-        (shooter, tx, ty, power) => {
-          this.executeThrow(shooter, tx, ty, power, shooter.activePowerup, power > 0.72);
-        },
-        this.powerups,
-        this.currentMap.windSpeed,
-        this.snowBarriers,
-        this.machineGunNests,
-        this.enemyUnits,
-        (medic, tx, ty) => {
-          this.throwMedicThermos(medic, tx, ty);
-        },
-        (medic) => {
-          this.triggerIcePatch(medic, medic.x - 60, medic.y);
-        }
-      );
-
-      // B) Friendly Bots (including friendly Medic)
-      const friendlyBots = this.playerUnits.filter(u => u.isBot);
-      if (friendlyBots.length > 0) {
+      // 5. Update AI: High-Performance O(N) Swarm AI when >50 units, Tactical Utility AI otherwise!
+      if (isSwarmPerfMode) {
+        this.updateSwarmAI(dt);
+      } else {
+        const enemyBots = this.enemyUnits.filter(u => u.isBot);
         this.botAI.update(
           dt,
-          friendlyBots,
-          this.enemyUnits,
+          enemyBots,
+          this.playerUnits,
           this.obstacles,
           this.snowballs,
           this.width,
@@ -2532,14 +2752,42 @@ export class Game {
           this.currentMap.windSpeed,
           this.snowBarriers,
           this.machineGunNests,
-          this.playerUnits,
+          this.enemyUnits,
           (medic, tx, ty) => {
             this.throwMedicThermos(medic, tx, ty);
           },
           (medic) => {
-            this.triggerIcePatch(medic, medic.x + 60, medic.y);
+            this.triggerIcePatch(medic, medic.x - 60, medic.y);
           }
         );
+
+        // B) Friendly Bots (including friendly Medic)
+        const friendlyBots = this.playerUnits.filter(u => u.isBot);
+        if (friendlyBots.length > 0) {
+          this.botAI.update(
+            dt,
+            friendlyBots,
+            this.enemyUnits,
+            this.obstacles,
+            this.snowballs,
+            this.width,
+            this.height,
+            (shooter, tx, ty, power) => {
+              this.executeThrow(shooter, tx, ty, power, shooter.activePowerup, power > 0.72);
+            },
+            this.powerups,
+            this.currentMap.windSpeed,
+            this.snowBarriers,
+            this.machineGunNests,
+            this.playerUnits,
+            (medic, tx, ty) => {
+              this.throwMedicThermos(medic, tx, ty);
+            },
+            (medic) => {
+              this.triggerIcePatch(medic, medic.x + 60, medic.y);
+            }
+          );
+        }
       }
 
       // 6. Update Snowballs and Collisions
@@ -2906,13 +3154,12 @@ export class Game {
         }
       }
 
-      // 6e. Classic Snowcraft + Trenches Reinforcements (only while BOTH teams still have living units!)
+      // 6e. Classic 3v3 Reinforcements (disabled in Platoon / Horde 20v200 / large Custom battles!)
       if (this.mode === 'solo' || this.mode === 'team') {
         const livingPlayers = this.playerUnits.filter(u => u.isAlive).length;
         const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
 
-        // Only tick reinforcement timer if both teams are still alive (if one team is wiped out, match ends cleanly!)
-        if (livingPlayers > 0 && livingEnemies > 0) {
+        if (this.battleSizePreset === 'classic' && livingPlayers > 0 && livingEnemies > 0) {
           this.spawnTimer -= dt;
           if (this.spawnTimer <= 0) {
             this.spawnTimer = 8.0;
@@ -3026,10 +3273,11 @@ export class Game {
       this.checkEndCondition();
       this.updateHUD();
 
-      // 8. Broadcast state sync to guest if connected (~30 Hz)
+      // 8. Broadcast state sync to guest if connected (~30 Hz normal, ~15 Hz in >50 unit swarm)
       if (this.network.isConnected && this.network.isHost) {
         this.syncTimer += dt;
-        if (this.syncTimer >= 0.033) {
+        const syncInterval = isSwarmPerfMode ? 0.066 : 0.033;
+        if (this.syncTimer >= syncInterval) {
           this.syncTimer = 0;
           this.broadcastStateSync();
         }
@@ -3116,7 +3364,9 @@ export class Game {
         hasEarmuffBuff: u.hasEarmuffBuff,
         boulderCooldown: Math.round(u.boulderCooldown * 10) / 10,
         icePatchCooldown: Math.round(u.icePatchCooldown * 10) / 10,
-        thermosCooldown: Math.round(u.thermosCooldown * 10) / 10
+        thermosCooldown: Math.round(u.thermosCooldown * 10) / 10,
+        legInjuryTimer: Math.round(u.legInjuryTimer * 10) / 10,
+        armInjuryTimer: Math.round(u.armInjuryTimer * 10) / 10
       })),
       snowballs: this.snowballs.map(sb => ({
         id: sb.id,
@@ -3728,7 +3978,9 @@ export class Game {
           buildWallProgress: u.buildWallProgress,
           isDisguised: u.isDisguised,
           isSlipping: u.isSlipping,
-          hasEarmuffBuff: u.hasEarmuffBuff
+          hasEarmuffBuff: u.hasEarmuffBuff,
+          legInjuryTimer: u.legInjuryTimer,
+          armInjuryTimer: u.armInjuryTimer
         },
         isSelected
       );

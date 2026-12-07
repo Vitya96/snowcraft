@@ -1,6 +1,7 @@
 // === FIREBASE FIRESTORE LEADERBOARD & MATCH STATS SERVICE ===
-// Bridges the modular Firestore CDN instance exposed on window.db & window.fsOps
-// with persistent global leaderboards and local player career statistics.
+// Hard-capped at TOP-10 global records ordered by kills (desc) and timeSeconds (asc).
+// Automatically prunes previous 10th place via deleteDoc when a better record qualifies,
+// and avoids unnecessary writes when a run does not beat the 10th record.
 
 import { AIDifficulty, GameMode } from '../types';
 
@@ -26,6 +27,7 @@ export interface LeaderboardEntry {
   hits: number;
   throws: number;
   accuracy: number;
+  timeSeconds: number;
   durationSec: number;
   mode: string;
   difficulty: string;
@@ -42,6 +44,15 @@ export interface CareerStats {
   bestScore: number;
 }
 
+export interface SaveScoreResult {
+  ok: boolean;
+  qualified: boolean;
+  source: 'firebase' | 'local';
+  id?: string;
+  prunedCount?: number;
+  error?: string;
+}
+
 interface FirestoreOps {
   collection: (db: unknown, path: string, ...pathSegments: string[]) => unknown;
   addDoc: (colRef: unknown, data: Record<string, unknown>) => Promise<{ id: string }>;
@@ -49,8 +60,10 @@ interface FirestoreOps {
   orderBy: (fieldPath: string, directionStr?: 'asc' | 'desc') => unknown;
   limit: (n: number) => unknown;
   getDocs: (q: unknown) => Promise<{
-    forEach: (cb: (doc: { id: string; data: () => Record<string, unknown> }) => void) => void;
+    forEach: (cb: (docSnap: { id: string; data: () => Record<string, unknown> }) => void) => void;
   }>;
+  deleteDoc: (docRef: unknown) => Promise<void>;
+  doc: (db: unknown, path: string, ...pathSegments: string[]) => unknown;
 }
 
 declare global {
@@ -64,6 +77,13 @@ const STORAGE_NAME_KEY = 'snowcraft_player_name';
 const STORAGE_CAREER_KEY = 'snowcraft_career_stats';
 const STORAGE_LOCAL_SCORES_KEY = 'snowcraft_local_leaderboard';
 const COLLECTION_NAME = 'leaderboard';
+const TOP_LIMIT = 10;
+
+export function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
+  if (b.kills !== a.kills) return b.kills - a.kills;               // Higher kills first
+  if (a.timeSeconds !== b.timeSeconds) return a.timeSeconds - b.timeSeconds; // Faster time first
+  return b.score - a.score;
+}
 
 export class LeaderboardService {
   public getSavedPlayerName(): string {
@@ -134,21 +154,65 @@ export class LeaderboardService {
       const raw = localStorage.getItem(STORAGE_LOCAL_SCORES_KEY);
       if (!raw) return [];
       const arr = JSON.parse(raw);
-      return Array.isArray(arr) ? arr : [];
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .map((d: Record<string, unknown>) => this.normalizeDoc(String(d.id || ''), d))
+        .sort(compareLeaderboardEntries)
+        .slice(0, TOP_LIMIT);
     } catch {
       return [];
     }
   }
 
-  private saveLocalFallbackScore(entry: LeaderboardEntry): void {
+  private saveLocalFallbackScore(entry: LeaderboardEntry): boolean {
     try {
       const list = this.getLocalFallbackScores();
+      if (list.length >= TOP_LIMIT) {
+        const tenth = list[TOP_LIMIT - 1];
+        if (!this.beatsEntry(entry, tenth)) {
+          return false;
+        }
+      }
       list.push(entry);
-      list.sort((a, b) => b.score - a.score);
-      localStorage.setItem(STORAGE_LOCAL_SCORES_KEY, JSON.stringify(list.slice(0, 25)));
+      list.sort(compareLeaderboardEntries);
+      localStorage.setItem(STORAGE_LOCAL_SCORES_KEY, JSON.stringify(list.slice(0, TOP_LIMIT)));
+      return true;
     } catch {
-      // ignore
+      return false;
     }
+  }
+
+  private normalizeDoc(id: string, d: Record<string, unknown>): LeaderboardEntry {
+    const timeSec =
+      d.timeSeconds !== undefined
+        ? Number(d.timeSeconds) || 0
+        : Number(d.durationSec) || 0;
+    return {
+      id,
+      playerName: String(d.playerName || 'Сніговик'),
+      score: Number(d.score) || 0,
+      kills: Number(d.kills) || 0,
+      deaths: Number(d.deaths) || 0,
+      hits: Number(d.hits) || 0,
+      throws: Number(d.throws) || 0,
+      accuracy: Number(d.accuracy) || 0,
+      timeSeconds: timeSec,
+      durationSec: timeSec,
+      mode: String(d.mode || 'solo'),
+      difficulty: String(d.difficulty || 'normal'),
+      result: String(d.result || 'session'),
+      createdAt: Number(d.createdAt) || 0
+    };
+  }
+
+  /**
+   * Returns true if candidate beats existing 10th-place record:
+   * higher kills, or equal kills with faster timeSeconds.
+   */
+  public beatsEntry(candidate: LeaderboardEntry, target: LeaderboardEntry): boolean {
+    if (candidate.kills > target.kills) return true;
+    if (candidate.kills === target.kills && candidate.timeSeconds < target.timeSeconds) return true;
+    return false;
   }
 
   public async waitForFirestore(timeoutMs: number = 4500): Promise<boolean> {
@@ -160,11 +224,43 @@ export class LeaderboardService {
     return Boolean(window.db && window.fsOps);
   }
 
-  public async submitScore(
-    rawName: string,
-    stats: MatchStats
-  ): Promise<{ ok: boolean; source: 'firebase' | 'local'; id?: string; error?: string }> {
+  /**
+   * Queries current top leaderboard records ordered by kills (desc) and timeSeconds (asc).
+   * Falls back cleanly to collection scan if composite index is not yet created in Firestore.
+   */
+  private async fetchRawFirestoreEntries(maxLimit: number = TOP_LIMIT): Promise<LeaderboardEntry[]> {
+    if (!window.db || !window.fsOps) return [];
+    const { collection, query, orderBy, limit, getDocs } = window.fsOps;
+    const colRef = collection(window.db, COLLECTION_NAME);
+
+    let snap;
+    try {
+      const q = query(colRef, orderBy('kills', 'desc'), orderBy('timeSeconds', 'asc'), limit(maxLimit));
+      snap = await getDocs(q);
+    } catch {
+      // Fallback when composite index (kills desc, timeSeconds asc) is not created yet
+      snap = await getDocs(colRef);
+    }
+
+    const entries: LeaderboardEntry[] = [];
+    snap.forEach((docSnap) => {
+      entries.push(this.normalizeDoc(docSnap.id, docSnap.data()));
+    });
+    entries.sort(compareLeaderboardEntries);
+    return entries;
+  }
+
+  /**
+   * Hard-Capped TOP-10 Firestore saveScore:
+   * 1. Fetches current top 10 ordered by kills (desc) and timeSeconds (asc).
+   * 2. If < 10 docs -> inserts directly.
+   * 3. If >= 10 docs -> checks if candidate beats 10th place (more kills, or equal kills & faster time).
+   *    - Qualifies: adds new doc + deletes previous 10th place (and any overflow docs) via deleteDoc.
+   *    - Doesn't qualify: notifies player without writing unnecessary documents.
+   */
+  public async saveScore(rawName: string, stats: MatchStats): Promise<SaveScoreResult> {
     const playerName = this.savePlayerName(rawName) || 'Сніговик';
+    const timeSec = Math.max(1, Math.round(stats.durationSec));
     const entry: LeaderboardEntry = {
       playerName,
       score: Math.max(0, Math.round(stats.score)),
@@ -173,7 +269,8 @@ export class LeaderboardService {
       hits: Math.max(0, Math.round(stats.hits)),
       throws: Math.max(0, Math.round(stats.throws)),
       accuracy: Math.max(0, Math.min(100, Math.round(stats.accuracy))),
-      durationSec: Math.max(0, Math.round(stats.durationSec)),
+      timeSeconds: timeSec,
+      durationSec: timeSec,
       mode: stats.mode,
       difficulty: stats.difficulty,
       result: stats.result,
@@ -182,72 +279,102 @@ export class LeaderboardService {
 
     const ready = await this.waitForFirestore();
     if (!ready || !window.db || !window.fsOps) {
-      this.saveLocalFallbackScore(entry);
+      const qualified = this.saveLocalFallbackScore(entry);
+      if (!qualified) {
+        return {
+          ok: false,
+          qualified: false,
+          source: 'local',
+          error: 'Гарна спроба! Твій результат не увійшов до ТОП-10'
+        };
+      }
       return {
         ok: true,
+        qualified: true,
         source: 'local',
-        error: 'Firebase недоступний — збережено локально.'
+        error: 'Firebase недоступний — збережено в локальний ТОП-10.'
       };
     }
 
     try {
-      const { collection, addDoc } = window.fsOps;
+      const { collection, addDoc, deleteDoc, doc } = window.fsOps;
       const colRef = collection(window.db, COLLECTION_NAME);
+
+      // 1. Fetch existing records ordered by kills (desc) & timeSeconds (asc)
+      const existing = await this.fetchRawFirestoreEntries(25);
+
+      // 2. If fewer than 10 documents -> insert directly
+      if (existing.length < TOP_LIMIT) {
+        const docRef = await addDoc(colRef, entry as unknown as Record<string, unknown>);
+        this.saveLocalFallbackScore({ ...entry, id: docRef.id });
+        return { ok: true, qualified: true, source: 'firebase', id: docRef.id, prunedCount: 0 };
+      }
+
+      // 3. Already >= 10 documents -> compare against the 10th record
+      const tenth = existing[TOP_LIMIT - 1];
+      if (!this.beatsEntry(entry, tenth)) {
+        return {
+          ok: false,
+          qualified: false,
+          source: 'firebase',
+          error: 'Гарна спроба! Твій результат не увійшов до ТОП-10'
+        };
+      }
+
+      // Qualifies! Insert new record and delete previous 10th place (plus any extra docs beyond Top 10)
       const docRef = await addDoc(colRef, entry as unknown as Record<string, unknown>);
+      const toDelete = existing.slice(TOP_LIMIT - 1);
+      let prunedCount = 0;
+      for (const oldEntry of toDelete) {
+        if (oldEntry.id) {
+          try {
+            await deleteDoc(doc(window.db, COLLECTION_NAME, oldEntry.id));
+            prunedCount++;
+          } catch (delErr) {
+            console.warn('Firestore prune deleteDoc warning:', delErr);
+          }
+        }
+      }
+
       this.saveLocalFallbackScore({ ...entry, id: docRef.id });
-      return { ok: true, source: 'firebase', id: docRef.id };
+      return { ok: true, qualified: true, source: 'firebase', id: docRef.id, prunedCount };
     } catch (err) {
-      console.error('Firestore submitScore error:', err);
-      this.saveLocalFallbackScore(entry);
+      console.error('Firestore saveScore error:', err);
+      const qualified = this.saveLocalFallbackScore(entry);
       return {
         ok: false,
+        qualified,
         source: 'local',
         error: err instanceof Error ? err.message : 'Помилка запису в Firebase'
       };
     }
   }
 
+  /** Backward-compatible alias */
+  public async submitScore(rawName: string, stats: MatchStats): Promise<SaveScoreResult> {
+    return this.saveScore(rawName, stats);
+  }
+
   public async fetchTopScores(
-    maxCount: number = 25
+    maxCount: number = TOP_LIMIT
   ): Promise<{ entries: LeaderboardEntry[]; source: 'firebase' | 'local'; error?: string }> {
+    const cap = Math.min(TOP_LIMIT, maxCount);
     const ready = await this.waitForFirestore();
     if (!ready || !window.db || !window.fsOps) {
       return {
-        entries: this.getLocalFallbackScores().slice(0, maxCount),
+        entries: this.getLocalFallbackScores().slice(0, cap),
         source: 'local',
-        error: 'Немає зʼєднання з Firebase (показано локальні рекорди).'
+        error: 'Немає зʼєднання з Firebase (показано локальний ТОП-10).'
       };
     }
 
     try {
-      const { collection, query, orderBy, limit, getDocs } = window.fsOps;
-      const colRef = collection(window.db, COLLECTION_NAME);
-      const q = query(colRef, orderBy('score', 'desc'), limit(maxCount));
-      const snap = await getDocs(q);
-      const entries: LeaderboardEntry[] = [];
-      snap.forEach((doc) => {
-        const d = doc.data();
-        entries.push({
-          id: doc.id,
-          playerName: String(d.playerName || 'Сніговик'),
-          score: Number(d.score) || 0,
-          kills: Number(d.kills) || 0,
-          deaths: Number(d.deaths) || 0,
-          hits: Number(d.hits) || 0,
-          throws: Number(d.throws) || 0,
-          accuracy: Number(d.accuracy) || 0,
-          durationSec: Number(d.durationSec) || 0,
-          mode: String(d.mode || 'solo'),
-          difficulty: String(d.difficulty || 'normal'),
-          result: String(d.result || 'session'),
-          createdAt: Number(d.createdAt) || 0
-        });
-      });
+      const entries = (await this.fetchRawFirestoreEntries(cap)).slice(0, cap);
       return { entries, source: 'firebase' };
     } catch (err) {
       console.error('Firestore fetchTopScores error:', err);
       return {
-        entries: this.getLocalFallbackScores().slice(0, maxCount),
+        entries: this.getLocalFallbackScores().slice(0, cap),
         source: 'local',
         error: err instanceof Error ? err.message : 'Помилка читання з Firebase'
       };

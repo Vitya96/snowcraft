@@ -272,6 +272,51 @@ html, body {
   to { transform: scale(1.04); opacity: 1; }
 }
 
+.battle-size-select {
+  border-color: rgba(43, 124, 216, 0.55);
+  background: linear-gradient(135deg, #ffffff 0%, #eaf4fd 100%);
+  color: #164473;
+  font-weight: 800;
+}
+
+.custom-squad-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 6px 12px;
+  border-top: 1px solid rgba(173, 199, 220, 0.55);
+  background: rgba(235, 246, 255, 0.65);
+  border-radius: 12px;
+}
+
+.squad-slider-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #1c476e;
+}
+
+.squad-slider-group input[type="range"] {
+  width: 130px;
+  accent-color: #2b7cd8;
+  cursor: pointer;
+}
+
+.squad-slider-group b {
+  min-width: 28px;
+  text-align: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(154, 187, 214, 0.9);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 /* === SEPARATE TOP STATUS BAR (INSIDE .top-hud-shell, STRICTLY ABOVE CANVAS) === */
 .top-status-bar {
   width: 100%;
