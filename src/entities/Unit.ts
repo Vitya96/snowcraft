@@ -55,8 +55,9 @@ export class Unit {
   public medicHealCooldown: number = 0;
   public medicCampfireCooldown: number = 0;
 
-  // Defensive Mechanics: Ice/Sled Shield (Space/Shift), Snow Wall (C), Slippery Ice (X)
+  // Defensive Mechanics: Ice/Sled Shield (Space/Shift), Snow Wall (C), Slippery Ice (X), Tactical Cover Crouch
   public isShielding: boolean = false;
+  public isCrouching: boolean = false;
   public shieldAimAngle: number = 0;
   public sledShieldHp: number = 2;
   public sledShieldCooldown: number = 0;
@@ -170,6 +171,14 @@ export class Unit {
 
   public get canThrow(): boolean {
     return this.canAct && !this.hasArmInjury;
+  }
+
+  /**
+   * Effective vertical hitbox height against incoming snowballs.
+   * Crouching behind cover reduces hitbox height by 40% (44px -> 26.4px).
+   */
+  public get hitboxHeight(): number {
+    return this.isCrouching ? 44 * 0.6 : 44;
   }
 
   public inflictLegInjury(duration: number = 4.0): void {
@@ -362,6 +371,7 @@ export class Unit {
 
   public moveTo(tx: number, ty: number): void {
     if (!this.canAct) return;
+    this.isCrouching = false;
     this.targetX = tx;
     this.targetY = ty;
     this.state = UnitState.Moving;
@@ -384,6 +394,7 @@ export class Unit {
 
   public startCharge(aimPos: Vector2D): void {
     if (!this.canThrow) return;
+    this.isCrouching = false;
     this.state = UnitState.Charging;
     this.chargePower = 0.05;
     this.aimTarget = aimPos;

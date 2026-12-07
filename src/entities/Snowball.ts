@@ -139,6 +139,6 @@ export class Snowball {
     const dy = this.groundY - u.y;
     const dist = Math.hypot(dx, dy);
 
-    return dist < u.radius + this.radius + 3 && this.cz < 44;
+    return dist < u.radius + this.radius + 3 && this.cz < u.hitboxHeight;
   }
 }

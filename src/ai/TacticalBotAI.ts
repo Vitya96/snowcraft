@@ -102,6 +102,10 @@ interface BotContext {
   isHealingRetreat: boolean;
   // Low-HP snapshot kiting flag
   isKiting: boolean;
+  // Tactical Cover-Seeking & Crouch Hold (1.5-2.0s behind snowbank/wall)
+  crouchTimer: number;
+  coverCooldown: number;
+  coverPoint: Vector2D | null;
 }
 
 interface CoverCandidate {
@@ -164,7 +168,10 @@ export class TacticalBotAI {
         strafeDir: side === 'top' ? -1 : 1,
         orbitAngle: ((bot.id * 137.5) % 120 - 60) * (Math.PI / 180),
         isHealingRetreat: false,
-        isKiting: false
+        isKiting: false,
+        crouchTimer: 0,
+        coverCooldown: 0,
+        coverPoint: null
       };
       this.botContexts.set(bot.id, ctx);
     }
@@ -456,6 +463,7 @@ export class TacticalBotAI {
       ctx.repositionTimer -= dt;
       ctx.strafeTimer -= dt;
       ctx.throwCooldown = Math.max(0, ctx.throwCooldown - dt);
+      ctx.coverCooldown = Math.max(0, ctx.coverCooldown - dt);
       ctx.lastAnticipationCheck += dt;
       ctx.jukeTimer -= dt;
 
@@ -534,7 +542,40 @@ export class TacticalBotAI {
         }
       }
 
-      // 4. Reactive Dodge & Juking
+      // 4. Active Tactical Crouch Hold Behind Cover (1.5-2.0s stationary crouch, -40% hitbox height!)
+      if (bot.isCrouching) {
+        if (ctx.assignedCover && ctx.assignedCover.destroyed) {
+          bot.isCrouching = false;
+          ctx.crouchTimer = 0;
+          ctx.coverPoint = null;
+          ctx.assignedCover = null;
+        } else if (ctx.crouchTimer > 0) {
+          ctx.crouchTimer -= dt;
+          bot.vx = 0;
+          bot.vy = 0;
+          bot.targetX = bot.x;
+          bot.targetY = bot.y;
+          bot.state = UnitState.Idle;
+          const threatNow = this.findNearestTarget(bot, aliveTargets);
+          if (threatNow) bot.facing = threatNow.x >= bot.x ? 1 : -1;
+          return;
+        } else {
+          // Crouch duration finished: stand up, peek & throw next snowball!
+          bot.isCrouching = false;
+          ctx.coverPoint = null;
+          ctx.coverCooldown = 2.2;
+          ctx.state = 'BAIT_STRAFE';
+          ctx.stateTimer = 0;
+          const peekTarget = this.selectPriorityTarget(bot, aliveTargets);
+          if (peekTarget) {
+            const distPeek = Math.hypot(peekTarget.x - bot.x, peekTarget.y - bot.y);
+            this.tryInitiateThrow(bot, ctx, peekTarget, teamAllies, params, windSpeed, mapW, mapH, distPeek > 360);
+          }
+          return;
+        }
+      }
+
+      // 4b. Reactive Dodge & Juking
       this.evaluateJuking(dt, bot, ctx, params, teamAllies, mapW, mapH);
       this.evaluateDodge(dt, bot, ctx, snowballs, params, teamAllies, mapW, mapH);
 
@@ -635,7 +676,7 @@ export class TacticalBotAI {
         }
       }
 
-      // 10. Core Proactive 3-Zone Tactical Decision Engine
+      // 10. Core Proactive 3-Zone & Tactical Cover-Seeking Decision Engine
       this.runProactiveTacticalAI(
         bot,
         ctx,
@@ -643,6 +684,7 @@ export class TacticalBotAI {
         teamAllies,
         obstacles,
         barriers,
+        snowballs,
         playerWalls,
         snowDrifts,
         campfires,
@@ -657,14 +699,10 @@ export class TacticalBotAI {
   }
 
   /**
-   * Core Proactive Combat & Movement Engine:
-   * - Campfire Healing Retreat (< 30% HP)
-   * - Power-Up Capture
-   * - Dedicated Flanker Top/Bottom Edge Maneuvering
-   * - 3 Combat Zones:
-   *   * Long (> 380px): Aggressive advance forward toward the frontline (with dynamic offset angle)
-   *   * Mid (180–380px): Combat strafing (1–2s lateral bursts between throws) & cover-seeking
-   *   * Close (< 140px): Step back while firing if health is low
+   * Core Proactive Combat & Tactical Cover Engine:
+   * - Tactical Cover-Seeking behind snowdrifts/walls if HP < 40% OR snowball incoming on trajectory
+   *   -> upon arrival, activates `isCrouching = true` (-40% hitbox height) and holds 1.5-2.0s before next throw
+   * - Fallback if no cover within 350px: retreat backward/campfire if low HP, else standard 3-zone combat
    */
   private runProactiveTacticalAI(
     bot: Unit,
@@ -673,6 +711,7 @@ export class TacticalBotAI {
     teammates: Unit[],
     obstacles: Obstacle[],
     barriers: SnowBarrier[],
+    snowballs: Snowball[],
     playerWalls: PlayerSnowWall[],
     snowDrifts: SnowDriftZone[],
     campfires: CampfireData[],
@@ -690,6 +729,57 @@ export class TacticalBotAI {
 
     const distToNearest = Math.hypot(nearestEnemy.x - bot.x, nearestEnemy.y - bot.y);
     const hpRatio = bot.hp / Math.max(1, bot.maxHp);
+
+    // 0. Tactical Cover-Seeking Trigger: HP < 40% OR enemy snowball flying along trajectory toward bot
+    const incomingSnowball = this.hasIncomingSnowballOnTrajectory(bot, snowballs);
+    const wantsCover = (hpRatio < 0.4 || incomingSnowball) && ctx.coverCooldown <= 0;
+
+    if (wantsCover || (ctx.state === 'SEEK_COVER' && ctx.coverPoint)) {
+      const coverResult = this.findBestCoverPoint(
+        bot,
+        nearestEnemy,
+        obstacles,
+        playerWalls,
+        snowDrifts,
+        mapW,
+        mapH,
+        claimedCoverCenters
+      );
+
+      if (coverResult) {
+        ctx.state = 'SEEK_COVER';
+        ctx.assignedCover = coverResult.obstacle;
+        ctx.coverPoint = { x: coverResult.x, y: coverResult.y };
+        claimedCoverCenters.push({ x: coverResult.x, y: coverResult.y });
+
+        const distToCover = Math.hypot(bot.x - coverResult.x, bot.y - coverResult.y);
+        if (distToCover <= 22) {
+          // Arrived at cover point behind obstacle: crouch (-40% hitbox height) & hold 1.5-2.0s!
+          bot.isCrouching = true;
+          bot.vx = 0;
+          bot.vy = 0;
+          bot.targetX = bot.x;
+          bot.targetY = bot.y;
+          bot.state = UnitState.Idle;
+          bot.facing = nearestEnemy.x >= bot.x ? 1 : -1;
+          ctx.crouchTimer = 1.5 + Math.random() * 0.5;
+          ctx.stateTimer = 0;
+          return;
+        }
+
+        this.moveBotWithSeparation(bot, coverResult.x, coverResult.y, teammates, mapW, mapH, barriers, obstacles);
+        return;
+      }
+
+      // No cover within 350px: clear stale cover target and fall back to retreat (if low HP) or normal combat!
+      ctx.coverPoint = null;
+      ctx.assignedCover = null;
+      if (hpRatio < 0.4) {
+        this.executeCampfireRetreat(bot, ctx, nearestEnemy, campfires, obstacles, barriers, teammates, params, windSpeed, mapW, mapH);
+        return;
+      }
+      ctx.state = 'BAIT_STRAFE';
+    }
 
     // A. Low-HP Campfire Healing Retreat (< 30% HP until healed >= 65% HP)
     if (ctx.isHealingRetreat) {
@@ -1236,6 +1326,105 @@ export class TacticalBotAI {
     }
 
     return bestTarget;
+  }
+
+  /**
+   * Checks if any live enemy snowball is flying along a trajectory line passing directly toward this bot.
+   */
+  public hasIncomingSnowballOnTrajectory(bot: Unit, snowballs: Snowball[]): boolean {
+    for (const sb of snowballs) {
+      if (sb.dead || sb.ownerTeam === bot.team) continue;
+
+      const segDx = sb.ex - sb.cx;
+      const segDy = sb.ey - sb.groundY;
+      const segLen = Math.hypot(segDx, segDy);
+      if (segLen < 4) continue;
+
+      const dirX = segDx / segLen;
+      const dirY = segDy / segLen;
+      const toBotX = bot.x - sb.cx;
+      const toBotY = bot.y - sb.groundY;
+      const proj = toBotX * dirX + toBotY * dirY;
+
+      // Bot lies ahead along the snowball's flight line (or right at its impact spot)
+      if (proj >= -10 && proj <= segLen + 36) {
+        const perpDist = Math.abs(toBotX * -dirY + toBotY * dirX);
+        if (perpDist < 42) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 1. Tactical Cover Point Finder:
+   * - Searches for the nearest non-destroyed snowdrift/snowbank or wall within 350px.
+   * - Computes the hiding spot on the exact opposite side from the enemy along vector:
+   *   "Threat -> Obstacle -> Point behind obstacle", offset by (obstacleRadius + bot.radius + 8px).
+   */
+  public findBestCoverPoint(
+    bot: Unit,
+    threat: Unit,
+    obstacles: Obstacle[],
+    playerWalls: PlayerSnowWall[] = [],
+    snowDrifts: SnowDriftZone[] = [],
+    mapW: number = 1280,
+    mapH: number = 720,
+    claimedCoverCenters: Vector2D[] = []
+  ): { x: number; y: number; obstacle: Obstacle | null } | null {
+    const maxSearchRadius = 350;
+    let best: { x: number; y: number; radius: number; dist: number; obstacle: Obstacle | null } | null = null;
+
+    const consider = (cx: number, cy: number, radius: number, obstacle: Obstacle | null): void => {
+      const dist = Math.hypot(cx - bot.x, cy - bot.y);
+      if (dist > maxSearchRadius) return;
+      if (claimedCoverCenters.some(cl => Math.hypot(cl.x - cx, cl.y - cy) < 52)) return;
+      if (!best || dist < best.dist) {
+        best = { x: cx, y: cy, radius, dist, obstacle };
+      }
+    };
+
+    // Non-destroyed Snowbanks (сугробы) & Stone Walls (стены)
+    for (const obs of obstacles) {
+      if (obs.destroyed) continue;
+      if (obs instanceof Snowbank || obs instanceof StoneWall) {
+        const cx = obs.x + obs.width / 2;
+        const cy = obs.y + obs.height / 2;
+        const radius = Math.max(obs.width, obs.height) / 2;
+        consider(cx, cy, radius, obs);
+      }
+    }
+
+    // Player-built Snow Walls (стены)
+    for (const w of playerWalls) {
+      if (w.destroyed) continue;
+      const cx = w.x + w.width / 2;
+      const cy = w.y + w.height / 2;
+      const radius = Math.max(w.width, w.height) / 2;
+      consider(cx, cy, radius, null);
+    }
+
+    // Deep Snowdrifts (сугробы)
+    for (const d of snowDrifts) {
+      const radius = Math.max(d.rx, d.ry) * 0.7;
+      consider(d.x, d.y, radius, null);
+    }
+
+    if (!best) return null;
+
+    const chosen: { x: number; y: number; radius: number; dist: number; obstacle: Obstacle | null } = best;
+    // Vector: Threat -> Obstacle -> Point behind obstacle
+    const dx = chosen.x - threat.x;
+    const dy = chosen.y - threat.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const offset = chosen.radius + bot.radius + 8;
+
+    return {
+      x: Math.max(46, Math.min(mapW - 46, chosen.x + (dx / len) * offset)),
+      y: Math.max(46, Math.min(mapH - 46, chosen.y + (dy / len) * offset)),
+      obstacle: chosen.obstacle
+    };
   }
 
   /**

@@ -1097,6 +1097,7 @@ export class Game {
       if (uData.flightZ !== undefined) u.flightZ = uData.flightZ;
       if (uData.flightAngle !== undefined) u.flightAngle = uData.flightAngle;
       if (uData.isShielding !== undefined) u.isShielding = uData.isShielding;
+      if (uData.isCrouching !== undefined) u.isCrouching = uData.isCrouching;
       if (uData.shieldAimAngle !== undefined) u.shieldAimAngle = uData.shieldAimAngle;
       if (uData.sledShieldHp !== undefined) u.sledShieldHp = uData.sledShieldHp;
       if (uData.sledShieldCooldown !== undefined) u.sledShieldCooldown = uData.sledShieldCooldown;
@@ -3388,6 +3389,7 @@ export class Game {
         flightZ: Math.round(u.flightZ),
         flightAngle: Math.round(u.flightAngle * 100) / 100,
         isShielding: u.isShielding,
+        isCrouching: u.isCrouching,
         shieldAimAngle: Math.round(u.shieldAimAngle * 100) / 100,
         sledShieldHp: u.sledShieldHp,
         sledShieldCooldown: Math.round(u.sledShieldCooldown * 10) / 10,
@@ -3997,6 +3999,7 @@ export class Game {
           flightZ: u.flightZ,
           flightAngle: u.flightAngle,
           isShielding: u.isShielding,
+          isCrouching: u.isCrouching,
           shieldAimAngle: u.shieldAimAngle,
           sledShieldHp: u.sledShieldHp,
           buildWallProgress: u.buildWallProgress,

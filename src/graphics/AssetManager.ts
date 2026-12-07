@@ -39,6 +39,7 @@ export interface UnitRenderData {
   flightAngle?: number;
   // Defensive & Tactical Visuals
   isShielding?: boolean;
+  isCrouching?: boolean;
   shieldAimAngle?: number;
   sledShieldHp?: number;
   buildWallProgress?: number;
@@ -685,6 +686,10 @@ export class AssetManager {
     if (isKnockedOut) {
       ctx.globalAlpha = 0.55;
       ctx.rotate(u.facing * Math.PI * 0.45);
+    } else if (u.isCrouching && !isCrawling) {
+      // Tactical Crouch behind snowbank/wall: visibly ducked down (-40% hitbox height!)
+      ctx.translate(0, 6);
+      ctx.scale(1.06, 0.72);
     }
 
     // 1. High-Visibility Controlled Unit Base Halo (Pulsing Radial Shadow + Luminous Ring)

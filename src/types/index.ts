@@ -130,6 +130,7 @@ export interface UnitSyncData {
   flightAngle?: number;
   // Defensive & Tactical States
   isShielding?: boolean;
+  isCrouching?: boolean;
   shieldAimAngle?: number;
   sledShieldHp?: number;
   sledShieldCooldown?: number;
