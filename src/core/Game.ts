@@ -24,7 +24,7 @@ import { MachineGunNest } from '../entities/MachineGunNest';
 import { TrenchDirector } from '../trench/TrenchDirector';
 import { AvalancheHazard } from '../entities/AvalancheBall';
 import { ThermosProjectile } from '../entities/ThermosProjectile';
-import { AIDifficulty, AIRole, BattleSizePreset, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, HollowSnowman, IceBoulderData, MapDefinition, MatchPhase, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
+import { AIDifficulty, AIRole, BattleSizePreset, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, IceBoulderData, MapDefinition, MatchPhase, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
 
 export class Game {
   public canvas: HTMLCanvasElement;
@@ -59,6 +59,7 @@ export class Game {
   private powerupSpawnTimer: number = 9;
   private lastTime: number = 0;
   public isGameOver: boolean = false;
+  public isPaused: boolean = false;
   private syncTimer: number = 0;
 
   // Horde Mode
@@ -106,7 +107,6 @@ export class Game {
   public campfires: CampfireData[] = [];
   public playerWalls: PlayerSnowWall[] = [];
   public icePatches: SlipperyIcePatch[] = [];
-  public hollowSnowmen: HollowSnowman[] = [];
   public iceBoulders: Array<IceBoulderData & { hitUnitIds: Set<number> }> = [];
   private nextBootId: number = 1;
   private nextThermosId: number = 1;
@@ -132,7 +132,6 @@ export class Game {
   private guestPendingAbilities: Omit<GuestAbilityInputs, 'shield'> = {
     buildWall: false,
     icePatch: false,
-    disguise: false,
     boulder: false,
     thermos: false,
     burstShot: false
@@ -150,6 +149,8 @@ export class Game {
   private spawnTimerEl: HTMLElement | null;
   private spawnBadgeEl: HTMLElement | null;
   private btnReadyEl: HTMLElement | null;
+  private btnPauseEl: HTMLElement | null;
+  private pauseOverlayEl: HTMLElement | null;
   private statusBannerEl: HTMLElement | null;
   private bannerTitleEl: HTMLElement | null;
   private bannerDescEl: HTMLElement | null;
@@ -189,6 +190,8 @@ export class Game {
     this.spawnTimerEl = document.getElementById('spawnTimer');
     this.spawnBadgeEl = document.getElementById('spawnBadge');
     this.btnReadyEl = document.getElementById('btnReady');
+    this.btnPauseEl = document.getElementById('btnPause');
+    this.pauseOverlayEl = document.getElementById('pauseOverlay');
     (window as unknown as { __snowcraftGame?: Game }).__snowcraftGame = this;
     this.statusBannerEl = document.getElementById('statusBanner');
     this.bannerTitleEl = document.getElementById('bannerTitle');
@@ -498,10 +501,9 @@ export class Game {
 
     // 1. LMB Instant Quick-Throw (15 HP flat trajectory — disabled on Arm Injury!)
     this.input.onQuickThrow = (unit, targetPos) => {
-      if (this.matchPhase !== 'combat') return;
+      if (this.isPaused || this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
       if (unit.isShielding || !unit.canThrow) return;
-      this.releaseUnitDisguise(unit);
       unit.facing = targetPos.x >= unit.x ? 1 : -1;
       if (this.network.isConnected && !this.network.isHost) {
         this.matchThrows++;
@@ -514,10 +516,9 @@ export class Game {
 
     // 1b. LMB Triple Rapid-Click: Comedic Shotgun Burst Spray of 3 Small Slush Balls!
     this.input.onBurstThrow = (unit, targetPos) => {
-      if (this.matchPhase !== 'combat') return;
+      if (this.isPaused || this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
       if (unit.isShielding || !unit.canThrow) return;
-      this.releaseUnitDisguise(unit);
       unit.facing = targetPos.x >= unit.x ? 1 : -1;
       if (this.network.isConnected && !this.network.isHost) {
         this.matchThrows += 3;
@@ -530,10 +531,9 @@ export class Game {
 
     // 2. RMB Start Charge (Parabolic Mortar Throw — disabled on Arm Injury!)
     this.input.onStartCharge = (unit, aimPos) => {
-      if (this.matchPhase !== 'combat') return;
+      if (this.isPaused || this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
       if (unit.isShielding || !unit.canThrow) return;
-      this.releaseUnitDisguise(unit);
       unit.startCharge(aimPos);
       if (this.network.isConnected && !this.network.isHost) {
         this.sendGuestInputPacket(aimPos.x, aimPos.y, true, false);
@@ -542,16 +542,15 @@ export class Game {
 
     // 3. RMB Update Charge
     this.input.onUpdateCharge = (unit, aimPos, dt) => {
-      if (this.matchPhase !== 'combat') return;
+      if (this.isPaused || this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
       unit.updateCharge(aimPos, dt);
     };
 
     // 4. RMB Release Parabolic Mortar Throw (45 HP + knockback + 1.5s frost-screen blinder)
     this.input.onReleaseThrow = (unit) => {
-      if (this.matchPhase !== 'combat') return;
+      if (this.isPaused || this.matchPhase !== 'combat') return;
       if (unit.team !== this.getLocalTeam()) return;
-      this.releaseUnitDisguise(unit);
       if (this.network.isConnected && !this.network.isHost) {
         this.matchThrows++;
         unit.releaseCharge();
@@ -581,8 +580,13 @@ export class Game {
       }
     };
 
-    // 5. Tactical Defense & Offense Hotkey Callbacks (C, X, E, Q, F)
+    // 5. Tactical Defense & Offense Hotkey Callbacks (C, X, Q, F) + Solo Pause (Esc / P)
+    this.input.onTogglePause = () => {
+      this.togglePause();
+    };
+
     this.input.onBuildWall = () => {
+      if (this.isPaused) return;
       const u = this.input.selectedUnit;
       if (!u || !u.isAlive || u.team !== this.getLocalTeam()) return;
       if (this.network.isConnected && !this.network.isHost) {
@@ -594,6 +598,7 @@ export class Game {
     };
 
     this.input.onIcePatch = () => {
+      if (this.isPaused) return;
       const u = this.input.selectedUnit;
       if (!u || !u.isAlive || u.team !== this.getLocalTeam()) return;
       if (this.network.isConnected && !this.network.isHost) {
@@ -604,18 +609,8 @@ export class Game {
       this.triggerIcePatch(u, this.input.mousePos.x, this.input.mousePos.y);
     };
 
-    this.input.onToggleDisguise = () => {
-      const u = this.input.selectedUnit;
-      if (!u || !u.isAlive || u.team !== this.getLocalTeam()) return;
-      if (this.network.isConnected && !this.network.isHost) {
-        this.guestPendingAbilities.disguise = true;
-        this.sendGuestInputPacket();
-        return;
-      }
-      this.triggerToggleDisguise(u);
-    };
-
     this.input.onIceBoulder = () => {
+      if (this.isPaused) return;
       const u = this.input.selectedUnit;
       if (!u || !u.isAlive || u.team !== this.getLocalTeam()) return;
       if (this.network.isConnected && !this.network.isHost) {
@@ -627,6 +622,7 @@ export class Game {
     };
 
     this.input.onMedicThermos = (explicitPos) => {
+      if (this.isPaused) return;
       const u = this.input.selectedUnit;
       if (!u || !u.isAlive || u.team !== this.getLocalTeam()) return;
       const tx = explicitPos ? explicitPos.x : this.input.mousePos.x;
@@ -637,6 +633,88 @@ export class Game {
         return;
       }
       this.triggerMedicThermosAbility(u, explicitPos);
+    };
+  }
+
+  /**
+   * Singleplayer Pause System — strictly Solo / Bot matches (disabled in P2P multiplayer to prevent desync)
+   */
+  public canPause(): boolean {
+    return !this.network.isConnected && !this.isGameOver;
+  }
+
+  public setPaused(paused: boolean): void {
+    if (paused && !this.canPause()) {
+      this.isPaused = false;
+      this.input.isPaused = false;
+      this.syncPauseUI();
+      return;
+    }
+    this.isPaused = paused;
+    this.input.isPaused = paused;
+    if (paused) {
+      this.input.clearAllInputs();
+    } else {
+      this.lastTime = performance.now();
+    }
+    this.syncPauseUI();
+  }
+
+  public togglePause(): void {
+    if (!this.isPaused && !this.canPause()) return;
+    this.setPaused(!this.isPaused);
+  }
+
+  public returnToMainMenu(): void {
+    this.setPaused(false);
+    this.mode = 'solo';
+    this.battleSizePreset = 'classic';
+    const customBar = document.getElementById('customSquadBar');
+    if (customBar) customBar.classList.add('hidden');
+    const bSelect = document.getElementById('battleSizeSelect') as HTMLSelectElement | null;
+    if (bSelect) bSelect.value = 'classic';
+    this.resetGame();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  public syncPauseUI(): void {
+    const isP2P = this.network.isConnected;
+    if (this.btnPauseEl) {
+      this.btnPauseEl.classList.toggle('hidden', isP2P);
+      this.btnPauseEl.textContent = this.isPaused ? '▶ Продовжити' : '⏸ Пауза';
+    }
+    if (this.pauseOverlayEl) {
+      this.pauseOverlayEl.classList.toggle('hidden', !this.isPaused || isP2P);
+    }
+  }
+
+  /**
+   * Smart Aim Target for Mobile Touch Action Buttons (aims at nearest living enemy, or forward in unit's facing direction)
+   */
+  public getTouchAimTarget(): { x: number; y: number } {
+    const u = this.input.selectedUnit;
+    if (!u || !u.isAlive) return { x: this.width / 2, y: this.height / 2 };
+
+    const enemies = (u.team === 'player' ? this.enemyUnits : this.playerUnits).filter(e => e.isAlive);
+    if (enemies.length > 0) {
+      let nearest = enemies[0];
+      let bestDistSq = Infinity;
+      for (const e of enemies) {
+        const dx = e.x - u.x;
+        const dy = e.y - u.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          nearest = e;
+        }
+      }
+      return { x: nearest.x, y: nearest.y };
+    }
+
+    const dir = u.team === 'player' ? 1 : -1;
+    return {
+      x: Math.max(40, Math.min(this.width - 40, u.x + dir * 280)),
+      y: u.y
     };
   }
 
@@ -676,7 +754,6 @@ export class Game {
         shield: this.input.isShieldHeld(),
         buildWall: this.guestPendingAbilities.buildWall,
         icePatch: this.guestPendingAbilities.icePatch,
-        disguise: this.guestPendingAbilities.disguise,
         boulder: this.guestPendingAbilities.boulder,
         thermos: this.guestPendingAbilities.thermos,
         burstShot: this.guestPendingAbilities.burstShot
@@ -686,7 +763,6 @@ export class Game {
     this.guestPendingAbilities = {
       buildWall: false,
       icePatch: false,
-      disguise: false,
       boulder: false,
       thermos: false,
       burstShot: false
@@ -766,6 +842,8 @@ export class Game {
 
   private setupNetworkCallbacks(): void {
     this.network.onConnected = (role) => {
+      // Strictly disable/hide Singleplayer Pause during P2P multiplayer to prevent desync
+      this.setPaused(false);
       this.updateNetworkBadge(`${role === 'host' ? '👑 Host (Червоні)' : '🟢 Guest (Зелені)'}`);
       if (role === 'guest') {
         // Strict Team Binding: Guest strictly controls Team Green ('enemy')
@@ -815,6 +893,7 @@ export class Game {
       const redUnit = this.playerUnits.find(u => u.isAlive) || null;
       if (redUnit) this.selectControlledUnit(redUnit);
       this.updateNetworkBadge('Solo');
+      this.syncPauseUI();
     };
 
     this.network.onMessage = (msg: NetworkMessage) => {
@@ -843,7 +922,6 @@ export class Game {
           if (msg.abilities) {
             if (msg.abilities.buildWall) this.guestPendingAbilities.buildWall = true;
             if (msg.abilities.icePatch) this.guestPendingAbilities.icePatch = true;
-            if (msg.abilities.disguise) this.guestPendingAbilities.disguise = true;
             if (msg.abilities.boulder) this.guestPendingAbilities.boulder = true;
             if (msg.abilities.thermos) this.guestPendingAbilities.thermos = true;
             if (msg.abilities.burstShot) this.guestPendingAbilities.burstShot = true;
@@ -1025,7 +1103,6 @@ export class Game {
       if (uData.buildWallProgress !== undefined) {
         u.buildWallTimer = uData.buildWallProgress > 0 ? u.buildWallDuration * (1 - uData.buildWallProgress) : 0;
       }
-      if (uData.disguisedSnowmanId !== undefined) u.disguisedSnowmanId = uData.disguisedSnowmanId;
       if (uData.isSlipping !== undefined) u.slipTimer = uData.isSlipping ? 0.5 : 0;
       if (uData.frostBlindTimer !== undefined) u.frostBlindTimer = uData.frostBlindTimer;
       if (uData.hasEarmuffBuff !== undefined) u.hasEarmuffBuff = uData.hasEarmuffBuff;
@@ -1128,10 +1205,9 @@ export class Game {
       });
     }
 
-    // Synchronize Defensive Structures, Ice Patches, Snowmen & Rolling Boulders
+    // Synchronize Defensive Structures, Ice Patches & Rolling Boulders
     if (state.playerWalls) this.playerWalls = state.playerWalls.map(w => ({ ...w }));
     if (state.icePatches) this.icePatches = state.icePatches.map(p => ({ ...p }));
-    if (state.hollowSnowmen) this.hollowSnowmen = state.hollowSnowmen.map(s => ({ ...s }));
     if (state.iceBoulders) {
       this.iceBoulders = state.iceBoulders.map(b => ({ ...b, hitUnitIds: new Set<number>() }));
     }
@@ -1152,6 +1228,9 @@ export class Game {
 
   public resetGame(): void {
     this.isGameOver = false;
+    this.isPaused = false;
+    this.input.isPaused = false;
+    this.syncPauseUI();
     this.snowballs = [];
     this.powerups = [];
     this.fallenUnits = [];
@@ -1174,14 +1253,6 @@ export class Game {
       { id: 2, x: 74,   y: 505, team: 'player', life: 9999, maxLife: 9999, radius: 98, isPermanent: true },
       { id: 3, x: 1206, y: 215, team: 'enemy',  life: 9999, maxLife: 9999, radius: 98, isPermanent: true },
       { id: 4, x: 1206, y: 505, team: 'enemy',  life: 9999, maxLife: 9999, radius: 98, isPermanent: true }
-    ];
-
-    // 4 Neutral Hollow Snowmen on the map (E key hides unit from enemy line-of-sight!)
-    this.hollowSnowmen = [
-      { id: 1, x: 375, y: 360, radius: 22, occupantId: null, occupantTeam: null },
-      { id: 2, x: 905, y: 360, radius: 22, occupantId: null, occupantTeam: null },
-      { id: 3, x: 640, y: 215, radius: 22, occupantId: null, occupantTeam: null },
-      { id: 4, x: 640, y: 505, radius: 22, occupantId: null, occupantTeam: null }
     ];
 
     // 4 Deep Snow Drift hazard patches in No Man's Land (slows speed + 5% trip or lost-boot chance!)
@@ -1648,8 +1719,8 @@ export class Game {
       cell.push(u);
     }
 
-    const visibleRed = livingRed.filter(u => !u.isDisguised);
-    const visibleGreen = livingGreen.filter(u => !u.isDisguised);
+    const visibleRed = livingRed;
+    const visibleGreen = livingGreen;
     const maxActiveSnowballs = 145;
 
     for (const bot of allLiving) {
@@ -1808,8 +1879,6 @@ export class Game {
     powerup: PowerUpType | null = null,
     isHighArc: boolean = false
   ): void {
-    this.releaseUnitDisguise(shooter);
-
     // Combat Medic throws hot thermoses (+35 HP + Earmuff 1-hit shield buff; no bonfires!)
     if (shooter.role === 'medic') {
       this.throwMedicThermos(shooter, targetX, targetY);
@@ -1835,7 +1904,6 @@ export class Game {
    * LMB Triple Rapid-Click: Comedic Shotgun Burst Spray of 3 small slush balls in a wider arc!
    */
   public triggerBurstSpray(shooter: Unit, targetX: number, targetY: number): void {
-    this.releaseUnitDisguise(shooter);
     const baseAngle = Math.atan2(targetY - shooter.y, targetX - shooter.x);
     const spreadAngles = [-0.26, 0, 0.26]; // ~ -15 deg, 0 deg, +15 deg
     const range = 320;
@@ -1866,7 +1934,6 @@ export class Game {
    */
   public triggerIcePatch(u: Unit, aimX: number, aimY: number): void {
     if (!u.canAct || u.icePatchCooldown > 0) return;
-    this.releaseUnitDisguise(u);
     u.icePatchCooldown = 8.0;
     const ang = Math.atan2(aimY - u.y, aimX - u.x);
     const px = Math.max(60, Math.min(this.width - 60, u.x + Math.cos(ang) * 58));
@@ -1894,44 +1961,10 @@ export class Game {
   }
 
   /**
-   * E Key: Step inside or exit a neutral Hollow Snowman to hide from enemy line-of-sight!
-   */
-  public triggerToggleDisguise(u: Unit): void {
-    if (!u.isAlive || u.state === UnitState.Airborne || u.state === UnitState.Stunned) return;
-    if (u.isDisguised) {
-      this.releaseUnitDisguise(u);
-      return;
-    }
-    const nearby = this.hollowSnowmen.find(
-      sm => sm.occupantId === null && Math.hypot(u.x - sm.x, u.y - sm.y) <= 48
-    );
-    if (nearby) {
-      u.enterSnowman(nearby.id, nearby.x, nearby.y);
-      nearby.occupantId = u.id;
-      nearby.occupantTeam = u.team;
-      this.sound.playCrumble();
-      this.assets.spawnSnowPuff(nearby.x, nearby.y, 7, false);
-    }
-  }
-
-  public releaseUnitDisguise(u: Unit): void {
-    const prevId = u.exitSnowman();
-    if (prevId !== null) {
-      const sm = this.hollowSnowmen.find(s => s.id === prevId);
-      if (sm && sm.occupantId === u.id) {
-        sm.occupantId = null;
-        sm.occupantTeam = null;
-      }
-      this.assets.spawnSnowPuff(u.x, u.y, 6, false);
-    }
-  }
-
-  /**
    * Q Key (12s Cooldown): Compress snow into a dense bowling-ball-sized Heavy Ice Boulder!
    */
   public triggerIceBoulder(u: Unit, aimX: number, aimY: number): void {
     if (!u.canAct || u.boulderCooldown > 0 || u.isShielding) return;
-    this.releaseUnitDisguise(u);
     u.boulderCooldown = 12.0;
     const dx = aimX - u.x;
     const dy = aimY - u.y;
@@ -1964,7 +1997,6 @@ export class Game {
    */
   public triggerMedicThermosAbility(u: Unit, explicitPos?: { x: number; y: number }): void {
     if (!u.canAct || u.thermosCooldown > 0) return;
-    this.releaseUnitDisguise(u);
     u.thermosCooldown = 5.0;
 
     let tx = explicitPos ? explicitPos.x : this.input.mousePos.x;
@@ -2153,6 +2185,11 @@ export class Game {
   }
 
   private update(dt: number): void {
+    // 0. Singleplayer Pause: completely freeze physics, timers, AI, and projectiles!
+    if (this.isPaused && !this.network.isConnected) {
+      return;
+    }
+
     // 1. Update Input Handler (RMB charge hold & cooldowns)
     this.input.update(dt);
 
@@ -2234,7 +2271,6 @@ export class Game {
 
         const moveVec = this.input.getMoveVector();
         if (moveVec.x !== 0 || moveVec.y !== 0) {
-          this.releaseUnitDisguise(controlled);
           const moveScale = controlled.state === UnitState.Charging ? 0.68 : 1.0;
           const stepDist = Math.max(16, controlled.effectiveSpeed * moveScale * 0.14);
           const tx = Math.max(20, Math.min(this.width - 20, controlled.x + moveVec.x * stepDist));
@@ -2287,7 +2323,7 @@ export class Game {
             // Guest Space/Shift Ice/Sled Shield
             guestUnit.setShieldState(Boolean(gInput.abilities?.shield), gInput.aim.x, gInput.aim.y);
 
-            // Guest one-shot tactical abilities (C, X, E, Q, F, LMB Burst)
+            // Guest one-shot tactical abilities (C, X, Q, F, LMB Burst)
             if (this.guestPendingAbilities.buildWall) {
               this.guestPendingAbilities.buildWall = false;
               this.triggerBuildWall(guestUnit, gInput.aim.x, gInput.aim.y);
@@ -2295,10 +2331,6 @@ export class Game {
             if (this.guestPendingAbilities.icePatch) {
               this.guestPendingAbilities.icePatch = false;
               this.triggerIcePatch(guestUnit, gInput.aim.x, gInput.aim.y);
-            }
-            if (this.guestPendingAbilities.disguise) {
-              this.guestPendingAbilities.disguise = false;
-              this.triggerToggleDisguise(guestUnit);
             }
             if (this.guestPendingAbilities.boulder) {
               this.guestPendingAbilities.boulder = false;
@@ -2329,7 +2361,6 @@ export class Game {
             }
 
             if (gdx !== 0 || gdy !== 0) {
-              this.releaseUnitDisguise(guestUnit);
               const moveScale = guestUnit.state === UnitState.Charging ? 0.68 : 1.0;
               const stepDist = Math.max(16, guestUnit.effectiveSpeed * moveScale * 0.14);
               const tx = Math.max(20, Math.min(this.width - 20, guestUnit.x + gdx * stepDist));
@@ -2367,7 +2398,6 @@ export class Game {
             // RMB Hold-to-Charge & Release Parabolic Mortar Throw from Guest (blocked if Arm Injury!)
             if (gInput.aim.isAiming && !guestUnit.isShielding && guestUnit.canThrow) {
               if (!this.guestWasAiming || guestUnit.state !== UnitState.Charging) {
-                this.releaseUnitDisguise(guestUnit);
                 guestUnit.startCharge({ x: gInput.aim.x, y: gInput.aim.y });
               } else {
                 guestUnit.updateCharge({ x: gInput.aim.x, y: gInput.aim.y }, dt);
@@ -2530,7 +2560,7 @@ export class Game {
           }
 
           // Slippery Ice Patch check: enemies stepping on opponent ice slide uncontrollably!
-          if (u.isAlive && !u.isSlipping && !u.isDisguised && u.state !== UnitState.Stunned) {
+          if (u.isAlive && !u.isSlipping && u.state !== UnitState.Stunned) {
             for (const patch of this.icePatches) {
               if (patch.team === u.team) continue;
               if (Math.hypot(u.x - patch.x, u.y - patch.y) <= patch.radius + u.radius * 0.45) {
@@ -3286,7 +3316,6 @@ export class Game {
   }
 
   private handleUnitKnockout(u: Unit, hitVx: number, hitVy: number): void {
-    this.releaseUnitDisguise(u);
     this.assets.spawnDeathFlyingItems(u.x, u.y, u.team, u.role as any, hitVx, hitVy);
     this.assets.spawnSnowPuff(u.x, u.y, 12, false);
 
@@ -3357,8 +3386,6 @@ export class Game {
         sledShieldHp: u.sledShieldHp,
         sledShieldCooldown: Math.round(u.sledShieldCooldown * 10) / 10,
         buildWallProgress: Math.round(u.buildWallProgress * 100) / 100,
-        isDisguised: u.isDisguised,
-        disguisedSnowmanId: u.disguisedSnowmanId,
         isSlipping: u.isSlipping,
         frostBlindTimer: Math.round(u.frostBlindTimer * 10) / 10,
         hasEarmuffBuff: u.hasEarmuffBuff,
@@ -3443,7 +3470,6 @@ export class Game {
       snowDrifts: this.snowDrifts.map(d => ({ ...d })),
       playerWalls: this.playerWalls.map(w => ({ ...w })),
       icePatches: this.icePatches.map(p => ({ ...p, life: Math.round(p.life * 10) / 10 })),
-      hollowSnowmen: this.hollowSnowmen.map(s => ({ ...s })),
       iceBoulders: this.iceBoulders.map(b => ({
         id: b.id,
         ownerTeam: b.ownerTeam,
@@ -3642,7 +3668,6 @@ export class Game {
       const abWall = document.getElementById('abWall');
       const abIce = document.getElementById('abIce');
       const abBoulder = document.getElementById('abBoulder');
-      const abDisguise = document.getElementById('abDisguise');
       const abThermos = document.getElementById('abThermos');
 
       if (abShield) {
@@ -3667,15 +3692,12 @@ export class Game {
         abBoulder.textContent = sel.boulderCooldown > 0 ? `🎳 ${Math.ceil(sel.boulderCooldown)}s` : '🎳 Брила';
         abBoulder.classList.toggle('cd-ab', sel.boulderCooldown > 0);
       }
-      if (abDisguise) {
-        abDisguise.textContent = sel.isDisguised ? '⛄ Схований' : '⛄ Сніговик';
-        abDisguise.classList.toggle('active-ab', sel.isDisguised);
-      }
       if (abThermos) {
         abThermos.textContent = sel.thermosCooldown > 0 ? `☕ ${Math.ceil(sel.thermosCooldown)}s` : '☕ Термос';
         abThermos.classList.toggle('cd-ab', sel.thermosCooldown > 0);
       }
     }
+    this.syncPauseUI();
   }
 
   private syncDropdowns(): void {
@@ -3807,10 +3829,6 @@ export class Game {
     }
     for (const pw of this.playerWalls) {
       this.assets.drawPlayerSnowWall(ctx, pw);
-    }
-    const viewerTeam = this.getLocalTeam();
-    for (const sm of this.hollowSnowmen) {
-      this.assets.drawHollowSnowman(ctx, sm, viewerTeam);
     }
     for (const b of this.iceBoulders) {
       this.assets.drawIceBoulder(ctx, b);
@@ -3976,7 +3994,6 @@ export class Game {
           shieldAimAngle: u.shieldAimAngle,
           sledShieldHp: u.sledShieldHp,
           buildWallProgress: u.buildWallProgress,
-          isDisguised: u.isDisguised,
           isSlipping: u.isSlipping,
           hasEarmuffBuff: u.hasEarmuffBuff,
           legInjuryTimer: u.legInjuryTimer,

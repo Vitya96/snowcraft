@@ -1,7 +1,7 @@
 // === HIGH-FIDELITY ASSET & VISUAL EFFECTS MANAGER ===
 // Renders rich winter characters, obstacles, particles, abilities, speech bubbles, and maps
 
-import { UnitState, AIDifficulty, PowerUpType, AIRole, SnowDriftZone, DroppedBootItem, SnowCatapultData, ThermosSyncData, CampfireData, PlayerSnowWall, SlipperyIcePatch, HollowSnowman, IceBoulderData, Team } from '../types';
+import { UnitState, AIDifficulty, PowerUpType, AIRole, SnowDriftZone, DroppedBootItem, SnowCatapultData, ThermosSyncData, CampfireData, PlayerSnowWall, SlipperyIcePatch, IceBoulderData } from '../types';
 import { Particle } from '../types';
 
 export interface UnitRenderData {
@@ -42,7 +42,6 @@ export interface UnitRenderData {
   shieldAimAngle?: number;
   sledShieldHp?: number;
   buildWallProgress?: number;
-  isDisguised?: boolean;
   isSlipping?: boolean;
   hasEarmuffBuff?: boolean;
   legInjuryTimer?: number;
@@ -672,41 +671,6 @@ export class AssetManager {
    * Draws a Unit with rich winter gear, expressions, speech barks, and shield halos
    */
   public drawUnit(ctx: CanvasRenderingContext2D, u: UnitRenderData, isSelected: boolean): void {
-    // Disguised inside Hollow Snowman: hide body completely (only show local "ТИ" arrow if controlled!)
-    if (u.isDisguised && u.state !== UnitState.KnockedOut) {
-      if (isSelected) {
-        ctx.save();
-        ctx.translate(u.x, u.y);
-        const bob = Math.sin(Date.now() * 0.0085) * 3.2;
-        const isRedTeam = u.team === 'player';
-        const tipY = -48 + bob;
-        ctx.fillStyle = isRedTeam ? '#FFD700' : '#00FFC8';
-        ctx.strokeStyle = isRedTeam ? '#7C2D12' : '#064E3B';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(0, tipY);
-        ctx.lineTo(-6.5, tipY - 8.5);
-        ctx.lineTo(6.5, tipY - 8.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isRedTeam ? 'rgba(201, 48, 48, 0.94)' : 'rgba(20, 128, 72, 0.94)';
-        ctx.strokeStyle = isRedTeam ? '#FFD700' : '#00FFC8';
-        ctx.beginPath();
-        ctx.roundRect(-15, tipY - 25.5, 30, 15, 7.5);
-        ctx.fill();
-        ctx.stroke();
-        ctx.font = '900 9.5px "Segoe UI", system-ui, sans-serif';
-        ctx.fillStyle = '#FFFFFF';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('ТИ', 0, tipY - 17.5);
-        ctx.restore();
-      }
-      return;
-    }
-
     ctx.save();
     ctx.translate(u.x, u.y);
 
@@ -3929,92 +3893,6 @@ export class AssetManager {
     ctx.moveTo(patch.radius * 0.08, patch.radius * 0.22);
     ctx.lineTo(patch.radius * 0.38, patch.radius * 0.08);
     ctx.stroke();
-
-    ctx.restore();
-  }
-
-  /**
-   * Neutral Hollow Snowman (E key Disguise — hides fighter from enemy line of sight!)
-   */
-  public drawHollowSnowman(ctx: CanvasRenderingContext2D, sm: HollowSnowman, viewerTeam: Team): void {
-    const isFriendlyInside = sm.occupantId !== null && sm.occupantTeam === viewerTeam;
-    ctx.save();
-    ctx.translate(sm.x, sm.y);
-
-    // Ground shadow
-    ctx.fillStyle = 'rgba(110, 154, 192, 0.32)';
-    ctx.beginPath();
-    ctx.ellipse(2, 13, 21, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Subtle team-only highlight ring if friendly unit is hidden inside
-    if (isFriendlyInside) {
-      ctx.strokeStyle = viewerTeam === 'player' ? 'rgba(255, 215, 0, 0.85)' : 'rgba(0, 255, 200, 0.85)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.ellipse(0, 13, 23, 10, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Stick arms
-    ctx.strokeStyle = '#5c3419';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(-12, -4); ctx.lineTo(-23, -12);
-    ctx.moveTo(12, -4);  ctx.lineTo(23, -12);
-    ctx.stroke();
-
-    // Bottom snowball
-    ctx.fillStyle = '#F4F9FD';
-    ctx.strokeStyle = '#97BBD6';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(0, 4, 15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Middle torso snowball
-    ctx.beginPath();
-    ctx.arc(0, -10, 11.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Coal buttons
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.arc(0, -12, 1.7, 0, Math.PI * 2);
-    ctx.arc(0, -6, 1.7, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Head snowball
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(0, -23, 8.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Coal eyes (glint slightly if friendly fighter is peeking out!)
-    ctx.fillStyle = isFriendlyInside ? '#38bdf8' : '#1e293b';
-    ctx.beginPath();
-    ctx.arc(-3, -24.5, 1.4, 0, Math.PI * 2);
-    ctx.arc(3, -24.5, 1.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Carrot nose
-    ctx.fillStyle = '#f97316';
-    ctx.beginPath();
-    ctx.moveTo(0, -22.5);
-    ctx.lineTo(8, -21);
-    ctx.lineTo(0, -19.8);
-    ctx.closePath();
-    ctx.fill();
-
-    // Cute tiny bucket hat
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(-7, -31.5, 14, 2.2);
-    ctx.fillRect(-5, -38, 10, 7);
 
     ctx.restore();
   }

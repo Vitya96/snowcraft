@@ -1,8 +1,8 @@
 // === INPUT CONTROLLER ===
-// Direct WASD / Arrow movement, Tab unit cycling,
-// Space/Shift hold for Ice/Sled Shield, C (Snow Wall), X (Slippery Ice), E (Snowman Disguise),
-// Q (Heavy Ice Boulder), F (Medic Thermos), LMB single/triple-click shotgun spray,
-// and RMB hold-to-charge Parabolic Mortar Throw (with contextmenu prevention).
+// Direct WASD / Arrow movement, 360° Mobile Virtual Joystick, Tab unit cycling,
+// Space/Shift hold for Ice/Sled Shield, C (Snow Wall), X (Slippery Ice),
+// Q (Heavy Ice Boulder), F (Medic Thermos), Esc/P (Solo Pause),
+// LMB single/triple-click shotgun spray, and RMB hold-to-charge Parabolic Mortar Throw.
 
 import { GuestInputKeys, MatchPhase, Vector2D } from '../types';
 import { Unit } from '../entities/Unit';
@@ -13,9 +13,15 @@ export class InputHandler {
   public selectedUnit: Unit | null = null;
   public allowedTeam: 'player' | 'enemy' = 'player';
   public matchPhase: MatchPhase = 'placement';
+  public isPaused: boolean = false;
 
   // Keyboard state
   public pressedKeys: Set<string> = new Set();
+
+  // Mobile Virtual Touch State (360° Analog Joystick + Hold Shield)
+  public virtualMove: Vector2D = { x: 0, y: 0 };
+  public virtualShieldHeld: boolean = false;
+  private canvasTouchId: number | null = null;
 
   // Mouse states
   public isChargingRMB: boolean = false;
@@ -33,11 +39,11 @@ export class InputHandler {
   public onStartCharge?: (unit: Unit, aimPos: Vector2D) => void;
   public onUpdateCharge?: (unit: Unit, aimPos: Vector2D, dt: number) => void;
   public onReleaseThrow?: (unit: Unit) => void;
+  public onTogglePause?: () => void;
 
   // Tactical Ability Callbacks
   public onBuildWall?: () => void;
   public onIcePatch?: () => void;
-  public onToggleDisguise?: () => void;
   public onIceBoulder?: () => void;
   public onMedicThermos?: (targetPos?: Vector2D) => void;
 
@@ -51,8 +57,8 @@ export class InputHandler {
 
   private toCanvasCoords(clientX: number, clientY: number): Vector2D {
     const rect = this.canvas.getBoundingClientRect();
-    const scaleX = this.canvas.width / rect.width;
-    const scaleY = this.canvas.height / rect.height;
+    const scaleX = this.canvas.width / Math.max(1, rect.width);
+    const scaleY = this.canvas.height / Math.max(1, rect.height);
     return {
       x: (clientX - rect.left) * scaleX,
       y: (clientY - rect.top) * scaleY
@@ -76,17 +82,38 @@ export class InputHandler {
 
     c.addEventListener('mousedown', (e) => {
       if (e.button === 2) e.preventDefault();
+      if (this.isPaused) return;
       this.handleMouseDown(e.clientX, e.clientY, e.button);
     });
 
-    window.addEventListener('mousemove', (e) => this.handleMouseMove(e.clientX, e.clientY));
-    window.addEventListener('mouseup', (e) => this.handleMouseUp(e.button));
+    window.addEventListener('mousemove', (e) => {
+      if (this.isPaused) return;
+      this.handleMouseMove(e.clientX, e.clientY);
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (this.isPaused) return;
+      this.handleMouseUp(e.button);
+    });
 
-    // Keyboard controls: WASD, Arrows, Tab cycle, Space/Shift shield, C/X/E/Q/F abilities
+    // Keyboard controls: Esc/P pause, WASD, Arrows, Tab cycle, Space/Shift shield, C/X/Q/F abilities
     window.addEventListener('keydown', (e) => {
       if (this.isTypingInField(e.target)) return;
 
       const code = e.code;
+
+      // Singleplayer Pause Toggle (Escape or KeyP)
+      if ((code === 'KeyP' || code === 'Escape') && !e.repeat) {
+        const rulesOpen = !document.getElementById('rulesModal')?.classList.contains('hidden');
+        const lbOpen = !document.getElementById('leaderboardModal')?.classList.contains('hidden');
+        if (!rulesOpen && !lbOpen) {
+          e.preventDefault();
+          this.onTogglePause?.();
+          return;
+        }
+      }
+
+      if (this.isPaused) return;
+
       if (
         code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD' ||
         code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight'
@@ -117,9 +144,6 @@ export class InputHandler {
       } else if (code === 'KeyX') {
         e.preventDefault();
         this.onIcePatch?.();
-      } else if (code === 'KeyE') {
-        e.preventDefault();
-        this.onToggleDisguise?.();
       } else if (code === 'KeyQ') {
         e.preventDefault();
         this.onIceBoulder?.();
@@ -134,34 +158,112 @@ export class InputHandler {
     });
 
     window.addEventListener('blur', () => {
-      this.pressedKeys.clear();
-      this.placementDragUnit = null;
-      if (this.isChargingRMB && this.selectedUnit) {
-        this.isChargingRMB = false;
-        this.onReleaseThrow?.(this.selectedUnit);
-      }
+      this.clearAllInputs();
     });
 
-    // Basic touch support
+    // Multi-touch safe direct canvas tap-to-aim / throw & placement drag
     c.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      const t = e.touches[0];
-      this.handleMouseDown(t.clientX, t.clientY, 0);
+      if (this.isPaused) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (this.canvasTouchId === null) {
+          this.canvasTouchId = t.identifier;
+          this.handleMouseDown(t.clientX, t.clientY, 0);
+          break;
+        }
+      }
     }, { passive: false });
 
-    window.addEventListener('touchmove', (e) => {
-      if (!this.placementDragUnit) return;
-      const t = e.touches[0];
-      this.handleMouseMove(t.clientX, t.clientY);
+    c.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (this.isPaused || this.canvasTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === this.canvasTouchId) {
+          this.handleMouseMove(t.clientX, t.clientY);
+          break;
+        }
+      }
     }, { passive: false });
 
-    window.addEventListener('touchend', () => {
-      this.handleMouseUp(0);
-    });
+    const endCanvasTouch = (e: TouchEvent) => {
+      if (this.canvasTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === this.canvasTouchId) {
+          this.canvasTouchId = null;
+          this.handleMouseUp(0);
+          break;
+        }
+      }
+    };
+    c.addEventListener('touchend', endCanvasTouch, { passive: false });
+    c.addEventListener('touchcancel', endCanvasTouch, { passive: false });
+  }
+
+  public clearAllInputs(): void {
+    this.pressedKeys.clear();
+    this.virtualMove = { x: 0, y: 0 };
+    this.virtualShieldHeld = false;
+    this.placementDragUnit = null;
+    this.canvasTouchId = null;
+    if (this.isChargingRMB) {
+      this.isChargingRMB = false;
+    }
+  }
+
+  public setVirtualMove(dx: number, dy: number): void {
+    const mag = Math.hypot(dx, dy);
+    if (mag > 1) {
+      this.virtualMove = { x: dx / mag, y: dy / mag };
+    } else if (mag < 0.08) {
+      this.virtualMove = { x: 0, y: 0 };
+    } else {
+      this.virtualMove = { x: dx, y: dy };
+    }
+  }
+
+  public setVirtualShield(active: boolean): void {
+    this.virtualShieldHeld = active;
+  }
+
+  public triggerVirtualQuickThrow(targetPos: Vector2D): void {
+    if (this.isPaused || this.matchPhase !== 'combat') return;
+    this.mousePos = { x: targetPos.x, y: targetPos.y };
+    if (this.selectedUnit && this.selectedUnit.canThrow && this.quickThrowCooldown <= 0) {
+      this.quickThrowCooldown = 0.22;
+      this.onQuickThrow?.(this.selectedUnit, this.mousePos);
+    }
+  }
+
+  public startVirtualLobAim(aimPos: Vector2D): void {
+    if (this.isPaused || this.matchPhase !== 'combat') return;
+    this.mousePos = { x: aimPos.x, y: aimPos.y };
+    if (this.selectedUnit && this.selectedUnit.canThrow && !this.selectedUnit.isShielding) {
+      this.isChargingRMB = true;
+      this.onStartCharge?.(this.selectedUnit, this.mousePos);
+    }
+  }
+
+  public updateVirtualLobAim(aimPos: Vector2D): void {
+    if (this.isPaused || this.matchPhase !== 'combat' || !this.isChargingRMB) return;
+    this.mousePos = { x: aimPos.x, y: aimPos.y };
+    if (this.selectedUnit) {
+      this.onUpdateCharge?.(this.selectedUnit, this.mousePos, 0);
+    }
+  }
+
+  public releaseVirtualLobAim(): void {
+    if (!this.isChargingRMB) return;
+    this.isChargingRMB = false;
+    if (!this.isPaused && this.matchPhase === 'combat' && this.selectedUnit) {
+      this.onReleaseThrow?.(this.selectedUnit);
+    }
   }
 
   public isShieldHeld(): boolean {
     return (
+      this.virtualShieldHeld ||
       this.pressedKeys.has('Space') ||
       this.pressedKeys.has('ShiftLeft') ||
       this.pressedKeys.has('ShiftRight')
@@ -170,28 +272,32 @@ export class InputHandler {
 
   public getKeyState(): GuestInputKeys {
     return {
-      up: this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp'),
-      down: this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown'),
-      left: this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft'),
-      right: this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')
+      up: this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp') || this.virtualMove.y < -0.25,
+      down: this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown') || this.virtualMove.y > 0.25,
+      left: this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft') || this.virtualMove.x < -0.25,
+      right: this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight') || this.virtualMove.x > 0.25
     };
   }
 
   public getMoveVector(): Vector2D {
-    const k = this.getKeyState();
     let dx = 0;
     let dy = 0;
-    if (k.left) dx -= 1;
-    if (k.right) dx += 1;
-    if (k.up) dy -= 1;
-    if (k.down) dy += 1;
+    if (this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft')) dx -= 1;
+    if (this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')) dx += 1;
+    if (this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp')) dy -= 1;
+    if (this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown')) dy += 1;
 
-    if (dx !== 0 && dy !== 0) {
-      const inv = 1 / Math.SQRT2;
-      dx *= inv;
-      dy *= inv;
+    if (dx !== 0 || dy !== 0) {
+      const len = Math.hypot(dx, dy);
+      return { x: dx / len, y: dy / len };
     }
-    return { x: dx, y: dy };
+
+    // Smooth 360-degree virtual joystick velocity
+    if (this.virtualMove.x !== 0 || this.virtualMove.y !== 0) {
+      return { x: this.virtualMove.x, y: this.virtualMove.y };
+    }
+
+    return { x: 0, y: 0 };
   }
 
   public handleMouseDown(clientX: number, clientY: number, button: number): void {

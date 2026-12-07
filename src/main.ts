@@ -270,6 +270,41 @@ function bootstrapGame(): void {
     });
   }
 
+  // 7c. Singleplayer Pause Button & Frosted Pause Modal (Solo / Bot Matches Only)
+  const btnPause = document.getElementById('btnPause');
+  const btnPauseResume = document.getElementById('btnPauseResume');
+  const btnPauseRestart = document.getElementById('btnPauseRestart');
+  const btnPauseMenu = document.getElementById('btnPauseMenu');
+
+  if (btnPause) {
+    btnPause.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game.togglePause();
+    });
+  }
+  if (btnPauseResume) {
+    btnPauseResume.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game.setPaused(false);
+    });
+  }
+  if (btnPauseRestart) {
+    btnPauseRestart.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game.setPaused(false);
+      game.resetGame();
+    });
+  }
+  if (btnPauseMenu) {
+    btnPauseMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game.returnToMainMenu();
+    });
+  }
+
+  // 7d. Mobile Touch Controls (Auto-Detected on Touch Devices or Small Screens)
+  initMobileTouchControls(game);
+
   // 8. Ukrainian Rules Glassmorphism Modal (non-blocking; canvas loop keeps running)
   const btnRules = document.getElementById('btnRules');
   const rulesModal = document.getElementById('rulesModal');
@@ -589,6 +624,242 @@ function bootstrapGame(): void {
       }
     });
   }
+}
+
+function initMobileTouchControls(game: Game): void {
+  const overlay = document.getElementById('mobileTouchControls');
+  const joyZone = document.getElementById('touchJoystickZone');
+  const joyBase = document.getElementById('touchJoystickBase');
+  const joyKnob = document.getElementById('touchJoystickKnob');
+  const btnQuickThrow = document.getElementById('touchQuickThrow');
+  const btnLobThrow = document.getElementById('touchLobThrow');
+  const btnShield = document.getElementById('touchShieldBtn');
+  const btnWall = document.getElementById('touchWallBtn');
+  const btnBoulder = document.getElementById('touchBoulderBtn');
+  const btnIce = document.getElementById('touchIceBtn');
+
+  if (!overlay) return;
+
+  const detectTouchOrMobile = (): boolean => {
+    const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const isSmallScreen = window.innerWidth <= 900;
+    return hasTouch || isCoarse || isSmallScreen;
+  };
+
+  const syncVisibility = (): void => {
+    const enabled = detectTouchOrMobile();
+    overlay.classList.toggle('hidden', !enabled);
+    document.body.classList.toggle('touch-device', enabled);
+  };
+
+  syncVisibility();
+  window.addEventListener('resize', syncVisibility);
+
+  // === LEFT: 360° VIRTUAL MOVEMENT JOYSTICK ===
+  let joyTouchId: number | null = null;
+  let joyCenterX = 0;
+  let joyCenterY = 0;
+  const maxRadius = 38;
+
+  const updateJoystick = (clientX: number, clientY: number): void => {
+    const dx = clientX - joyCenterX;
+    const dy = clientY - joyCenterY;
+    const dist = Math.hypot(dx, dy);
+    const clamped = Math.min(maxRadius, dist);
+    const angle = Math.atan2(dy, dx);
+    const kx = dist > 0.01 ? Math.cos(angle) * clamped : 0;
+    const ky = dist > 0.01 ? Math.sin(angle) * clamped : 0;
+
+    if (joyKnob) {
+      joyKnob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+    }
+    game.input.setVirtualMove(kx / maxRadius, ky / maxRadius);
+  };
+
+  const resetJoystick = (): void => {
+    joyTouchId = null;
+    joyBase?.classList.remove('active');
+    if (joyKnob) {
+      joyKnob.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    game.input.setVirtualMove(0, 0);
+  };
+
+  if (joyZone && joyBase) {
+    joyZone.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (joyTouchId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      joyTouchId = t.identifier;
+      const rect = joyBase.getBoundingClientRect();
+      joyCenterX = rect.left + rect.width / 2;
+      joyCenterY = rect.top + rect.height / 2;
+      joyBase.classList.add('active');
+      updateJoystick(t.clientX, t.clientY);
+    }, { passive: false });
+
+    joyZone.addEventListener('touchmove', (e) => {
+      if (joyTouchId === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === joyTouchId) {
+          updateJoystick(t.clientX, t.clientY);
+          break;
+        }
+      }
+    }, { passive: false });
+
+    const endJoy = (e: TouchEvent) => {
+      if (joyTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === joyTouchId) {
+          e.preventDefault();
+          e.stopPropagation();
+          resetJoystick();
+          break;
+        }
+      }
+    };
+    joyZone.addEventListener('touchend', endJoy, { passive: false });
+    joyZone.addEventListener('touchcancel', endJoy, { passive: false });
+  }
+
+  // === RIGHT: QUICK THROW (TAP — LMB EQUIVALENT) ===
+  if (btnQuickThrow) {
+    btnQuickThrow.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      btnQuickThrow.classList.add('pressed');
+      if (game.matchPhase === 'placement') {
+        game.confirmReady();
+        return;
+      }
+      const aim = game.getTouchAimTarget();
+      game.input.triggerVirtualQuickThrow(aim);
+    }, { passive: false });
+    const endQuick = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      btnQuickThrow.classList.remove('pressed');
+    };
+    btnQuickThrow.addEventListener('touchend', endQuick, { passive: false });
+    btnQuickThrow.addEventListener('touchcancel', endQuick, { passive: false });
+  }
+
+  // === RIGHT: HIGH-ARC MORTAR LOB (HOLD & AIM — RMB EQUIVALENT) ===
+  if (btnLobThrow) {
+    let lobTouchId: number | null = null;
+    let lobStartX = 0;
+    let lobStartY = 0;
+    let lobBaseAim = { x: 640, y: 360 };
+
+    btnLobThrow.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (lobTouchId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      lobTouchId = t.identifier;
+      lobStartX = t.clientX;
+      lobStartY = t.clientY;
+      lobBaseAim = game.getTouchAimTarget();
+      btnLobThrow.classList.add('pressed');
+      game.input.startVirtualLobAim(lobBaseAim);
+    }, { passive: false });
+
+    btnLobThrow.addEventListener('touchmove', (e) => {
+      if (lobTouchId === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === lobTouchId) {
+          const dx = (t.clientX - lobStartX) * 3.4;
+          const dy = (t.clientY - lobStartY) * 3.4;
+          const aimX = Math.max(24, Math.min(game.width - 24, lobBaseAim.x + dx));
+          const aimY = Math.max(24, Math.min(game.height - 24, lobBaseAim.y + dy));
+          game.input.updateVirtualLobAim({ x: aimX, y: aimY });
+          break;
+        }
+      }
+    }, { passive: false });
+
+    const endLob = (e: TouchEvent) => {
+      if (lobTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === lobTouchId) {
+          e.preventDefault();
+          e.stopPropagation();
+          lobTouchId = null;
+          btnLobThrow.classList.remove('pressed');
+          game.input.releaseVirtualLobAim();
+          break;
+        }
+      }
+    };
+    btnLobThrow.addEventListener('touchend', endLob, { passive: false });
+    btnLobThrow.addEventListener('touchcancel', endLob, { passive: false });
+  }
+
+  // === RIGHT: ICE / SLED SHIELD (HOLD — SPACEBAR EQUIVALENT) ===
+  if (btnShield) {
+    let shieldTouchId: number | null = null;
+    btnShield.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (shieldTouchId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      shieldTouchId = t.identifier;
+      game.input.mousePos = game.getTouchAimTarget();
+      game.input.setVirtualShield(true);
+      btnShield.classList.add('pressed');
+    }, { passive: false });
+
+    const endShield = (e: TouchEvent) => {
+      if (shieldTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === shieldTouchId) {
+          e.preventDefault();
+          e.stopPropagation();
+          shieldTouchId = null;
+          game.input.setVirtualShield(false);
+          btnShield.classList.remove('pressed');
+          break;
+        }
+      }
+    };
+    btnShield.addEventListener('touchend', endShield, { passive: false });
+    btnShield.addEventListener('touchcancel', endShield, { passive: false });
+  }
+
+  // === RIGHT: SNOW WALL (C), ICE BOULDER (Q), SLIPPERY ICE PATCH (X) ===
+  const bindTapAbility = (el: HTMLElement | null, fn: () => void): void => {
+    if (!el) return;
+    el.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.add('pressed');
+      game.input.mousePos = game.getTouchAimTarget();
+      fn();
+    }, { passive: false });
+    const release = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.remove('pressed');
+    };
+    el.addEventListener('touchend', release, { passive: false });
+    el.addEventListener('touchcancel', release, { passive: false });
+  };
+
+  bindTapAbility(btnWall, () => game.input.onBuildWall?.());
+  bindTapAbility(btnBoulder, () => game.input.onIceBoulder?.());
+  bindTapAbility(btnIce, () => game.input.onIcePatch?.());
 }
 
 if (document.readyState === 'loading') {

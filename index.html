@@ -292,9 +292,10 @@
           </div>
         </div>
 
-        <!-- Right: Ready Button (Placement Phase), Global Leaderboard & Ukrainian Rules Modal Triggers -->
+        <!-- Right: Ready Button (Placement Phase), Solo Pause, Global Leaderboard & Rules Triggers -->
         <div class="hud-right">
           <button id="btnReady" class="hud-ready-btn snow-cap-btn hidden" title="Підтвердити розстановку та почати бій">✅ Готовий!</button>
+          <button id="btnPause" class="hud-rules-btn hud-pause-btn snow-cap-btn" title="Пауза в грі проти ботів (Esc або P)">⏸ Пауза</button>
           <button id="btnLeaderboard" class="hud-rules-btn hud-leaderboard-btn snow-cap-btn" title="Глобальний рейтинг та статистика">🏆 Рекорди</button>
           <button id="btnRules" class="hud-rules-btn snow-cap-btn" title="Відкрити правила гри">📖 Правила</button>
         </div>
@@ -306,9 +307,9 @@
         <span class="ab-pill" title="Клавіша C: побудувати снігову стіну 45 HP (1.5с, макс 2/команду)"><kbd>C</kbd> <b id="abWall">🧱 0/2</b></span>
         <span class="ab-pill" title="Клавіша X: розлити слизький лід — вороги ковзають і б'ються об укриття (1с оглушення)"><kbd>X</kbd> <b id="abIce">🧊 Лід</b></span>
         <span class="ab-pill" title="Клавіша Q: крижана брила котиться прямо і збиває всіх ворогів (КД 12с)"><kbd>Q</kbd> <b id="abBoulder">🎳 Брила</b></span>
-        <span class="ab-pill" title="Клавіша E біля порожнього сніговика: сховатися від ворогів"><kbd>E</kbd> <b id="abDisguise">⛄ Сніговик</b></span>
         <span class="ab-pill" title="Клавіша F або клік по пораненому союзнику: гарячий термос (+35 HP + щит навушники)"><kbd>F</kbd> <b id="abThermos">☕ Термос</b></span>
         <span class="ab-pill hint-ab" title="Швидкий 3-кратний клік ЛКМ випускає 3 сніжки-сльоту віялом"><kbd>3×ЛКМ</kbd> <b>💦 Віяло</b></span>
+        <span class="ab-pill hint-ab" title="Пауза у грі проти ботів (Esc або P)"><kbd>Esc/P</kbd> <b>⏸ Пауза</b></span>
       </div>
     </div>
 
@@ -316,6 +317,19 @@
     <div class="frost-canvas-frame">
       <div class="canvas-wrapper">
         <canvas id="gameCanvas" width="1280" height="720"></canvas>
+
+        <!-- Singleplayer Pause Frosted-Glass Overlay (Solo / Bot Matches Only) -->
+        <div id="pauseOverlay" class="pause-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+          <div class="pause-card">
+            <h2 id="pauseTitle">⏸ Гра на паузі</h2>
+            <p class="pause-sub">Натисніть Esc, P або «Продовжити», щоб повернутися в бій</p>
+            <div class="pause-actions">
+              <button id="btnPauseResume" class="ui-btn success-btn snow-cap-btn pause-action-btn">▶ Продовжити</button>
+              <button id="btnPauseRestart" class="ui-btn primary-btn snow-cap-btn pause-action-btn">↺ Перезапустити</button>
+              <button id="btnPauseMenu" class="ui-btn pause-menu-btn pause-action-btn">🏠 В головне меню</button>
+            </div>
+          </div>
+        </div>
 
         <!-- Match End Win/Defeat Modal Overlay -->
         <div id="statusBanner" class="status-banner hidden">
@@ -329,6 +343,48 @@
           <span id="bannerSaveStatus" class="lb-status-msg"></span>
           <button id="bannerActionBtn" class="ui-btn primary-btn snow-cap-btn">↺ Грати знову</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile / Touch On-Screen Controls Overlay (Viewport-Fixed, Zero Clipping, Auto-Shown on Touch Devices) -->
+  <div id="mobileTouchControls" class="mobile-touch-controls hidden" aria-label="Мобільне керування">
+    <!-- Bottom-Left: 360° Virtual Movement Joystick -->
+    <div id="touchJoystickZone" class="touch-joystick-zone">
+      <div id="touchJoystickBase" class="touch-joystick-base">
+        <div id="touchJoystickKnob" class="touch-joystick-knob"></div>
+      </div>
+    </div>
+
+    <!-- Bottom-Right: Ergonomic Action Touch Buttons -->
+    <div class="touch-actions-cluster">
+      <div class="touch-secondary-arc">
+        <button id="touchWallBtn" class="touch-btn touch-btn-sm" type="button" aria-label="Снігова стіна">
+          <span class="t-icon">🧱</span>
+          <span class="t-lbl">Стіна</span>
+        </button>
+        <button id="touchBoulderBtn" class="touch-btn touch-btn-sm" type="button" aria-label="Крижана брила">
+          <span class="t-icon">🎳</span>
+          <span class="t-lbl">Брила</span>
+        </button>
+        <button id="touchIceBtn" class="touch-btn touch-btn-sm" type="button" aria-label="Слизька ковзанка">
+          <span class="t-icon">🧊</span>
+          <span class="t-lbl">Ковзанка</span>
+        </button>
+      </div>
+      <div class="touch-primary-row">
+        <button id="touchShieldBtn" class="touch-btn touch-btn-md touch-shield-btn" type="button" aria-label="Утримувати щит">
+          <span class="t-icon">🛡️</span>
+          <span class="t-lbl">Щит</span>
+        </button>
+        <button id="touchLobThrow" class="touch-btn touch-btn-lg touch-lob-btn" type="button" aria-label="Утримувати навісний кидок">
+          <span class="t-icon">🎯</span>
+          <span class="t-lbl">Навіс</span>
+        </button>
+        <button id="touchQuickThrow" class="touch-btn touch-btn-lg touch-throw-btn" type="button" aria-label="Швидкий кидок">
+          <span class="t-icon">❄️</span>
+          <span class="t-lbl">Кидок</span>
+        </button>
       </div>
     </div>
   </div>
@@ -423,7 +479,7 @@
           <h3>🛡️ Оборона та стаціонарні багаття</h3>
           <p>
             <strong>Space / Shift (утримувати):</strong> щит із санчат/льоду поглинає до 2 влучань (-50% швидк., КД 10с).<br />
-            <strong>C:</strong> збудувати снігову стіну (45 HP, 1.5с, макс. 2 на команду); <strong>X:</strong> слизька льодова калюжа (вороги ковзають і отримують 1с оглушення при зіткненні); <strong>E:</strong> сховатися в порожньому сніговику.<br />
+            <strong>C:</strong> збудувати снігову стіну (45 HP, 1.5с, макс. 2 на команду); <strong>X:</strong> слизька льодова калюжа (вороги ковзають і отримують 1с оглушення при зіткненні); <strong>Esc / P:</strong> пауза проти ботів.<br />
             <strong>🔥 Базові багаття:</strong> постійно горять на обох базах — регенерують +4 HP/с, знімають сповільнення і повертають загублений чобіт!
           </p>
         </section>

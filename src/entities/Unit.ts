@@ -55,7 +55,7 @@ export class Unit {
   public medicHealCooldown: number = 0;
   public medicCampfireCooldown: number = 0;
 
-  // Defensive Mechanics: Ice/Sled Shield (Space/Shift), Snow Wall (C), Slippery Ice (X), Disguise (E)
+  // Defensive Mechanics: Ice/Sled Shield (Space/Shift), Snow Wall (C), Slippery Ice (X)
   public isShielding: boolean = false;
   public shieldAimAngle: number = 0;
   public sledShieldHp: number = 2;
@@ -70,8 +70,6 @@ export class Unit {
   public slipVx: number = 0;
   public slipVy: number = 0;
   public justCrashedSlip: boolean = false;
-
-  public disguisedSnowmanId: number | null = null;
 
   // Frost-Screen Blinder (RMB Mortar hit 1.5s) & Earmuff 1-Hit Shield Buff (Medic Thermos)
   public frostBlindTimer: number = 0;
@@ -153,10 +151,6 @@ export class Unit {
     );
   }
 
-  public get isDisguised(): boolean {
-    return this.disguisedSnowmanId !== null;
-  }
-
   public get isSlipping(): boolean {
     return this.slipTimer > 0;
   }
@@ -217,7 +211,6 @@ export class Unit {
       this.isShielding = false;
       return;
     }
-    this.exitSnowman();
     this.isShielding = true;
     this.shieldAimAngle = Math.atan2(aimY - this.y, aimX - this.x);
     this.facing = aimX >= this.x ? 1 : -1;
@@ -241,7 +234,6 @@ export class Unit {
 
   public startBuildWall(targetX: number, targetY: number): boolean {
     if (!this.canAct || this.buildWallTimer > 0 || this.isCrawling) return false;
-    this.exitSnowman();
     this.isShielding = false;
     this.buildWallTimer = this.buildWallDuration;
     this.buildWallTarget = { x: targetX, y: targetY };
@@ -256,7 +248,6 @@ export class Unit {
 
   public startSlip(dirX: number, dirY: number): void {
     if (!this.isAlive || this.state === UnitState.Airborne || this.slipTimer > 0) return;
-    this.exitSnowman();
     this.isShielding = false;
     this.buildWallTimer = 0;
     this.buildWallTarget = null;
@@ -266,27 +257,6 @@ export class Unit {
     this.slipVy = (dirY / len) * slipSpeed;
     this.slipTimer = 1.35;
     this.say('🧊 Ковзаю!!', 1.2);
-  }
-
-  public enterSnowman(snowmanId: number, sx: number, sy: number): void {
-    this.disguisedSnowmanId = snowmanId;
-    this.x = sx;
-    this.y = sy;
-    this.targetX = sx;
-    this.targetY = sy;
-    this.vx = 0;
-    this.vy = 0;
-    this.isShielding = false;
-    this.buildWallTimer = 0;
-    this.state = UnitState.Idle;
-    this.say('⛄ Замаскувався!', 1.2);
-  }
-
-  public exitSnowman(): number | null {
-    if (this.disguisedSnowmanId === null) return null;
-    const prev = this.disguisedSnowmanId;
-    this.disguisedSnowmanId = null;
-    return prev;
   }
 
   public applyEarmuffBuff(): void {
@@ -471,8 +441,7 @@ export class Unit {
       return { ...emptyRes, absorbedByShield: true };
     }
 
-    // Taking a hit breaks disguise and wall digging cast
-    this.exitSnowman();
+    // Taking a hit interrupts wall digging cast
     this.buildWallTimer = 0;
     this.buildWallTarget = null;
 

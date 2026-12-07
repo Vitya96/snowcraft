@@ -216,8 +216,7 @@ export class TacticalBotAI {
     onMedicHeal?: (medic: Unit, targetX: number, targetY: number) => void,
     onMedicIcePatch?: (medic: Unit) => void
   ): void {
-    // Disguised enemies hiding inside hollow snowmen are completely hidden from line-of-sight!
-    const aliveTargets = enemyUnits.filter(u => u.isAlive && !u.isDisguised);
+    const aliveTargets = enemyUnits.filter(u => u.isAlive);
     if (aliveTargets.length === 0) return;
 
     const params = DIFFICULTY_CONFIG[this.difficulty];

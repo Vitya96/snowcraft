@@ -134,8 +134,6 @@ export interface UnitSyncData {
   sledShieldHp?: number;
   sledShieldCooldown?: number;
   buildWallProgress?: number; // 0..1 while digging wall (C)
-  isDisguised?: boolean;
-  disguisedSnowmanId?: number | null;
   isSlipping?: boolean;
   frostBlindTimer?: number;
   hasEarmuffBuff?: boolean;
@@ -167,15 +165,6 @@ export interface SlipperyIcePatch {
   radius: number;
   life: number;
   maxLife: number;
-}
-
-export interface HollowSnowman {
-  id: number;
-  x: number;
-  y: number;
-  radius: number;
-  occupantId: number | null;
-  occupantTeam: Team | null;
 }
 
 export interface IceBoulderData {
@@ -303,10 +292,9 @@ export interface GameStateSync {
   campfires?: CampfireData[];
   catapults?: SnowCatapultData[];
   snowDrifts?: SnowDriftZone[];
-  // Defensive Structures, Ice Patches, Snowmen & Boulders
+  // Defensive Structures, Ice Patches & Boulders
   playerWalls?: PlayerSnowWall[];
   icePatches?: SlipperyIcePatch[];
-  hollowSnowmen?: HollowSnowman[];
   iceBoulders?: IceBoulderData[];
 }
 
@@ -314,7 +302,6 @@ export interface GuestAbilityInputs {
   shield: boolean;
   buildWall: boolean;
   icePatch: boolean;
-  disguise: boolean;
   boulder: boolean;
   thermos: boolean;
   burstShot: boolean;
