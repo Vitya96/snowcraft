@@ -1,10 +1,23 @@
-// === TACTICAL BOT AI CONTROLLER (LIVING SQUAD & UTILITY AI) ===
-// Features Dynamic Squad Roles (Distractor/Pusher, Flanker, Support/Artillery),
-// Utility AI Action Selection, Humanized Imperfections (Reaction Delay 120ms-250ms & FOV Limits),
-// Juking / Feints, Suppression & Crossfire Synchronization, Dynamic Panic / Low-HP Defensive Kiting,
-// and Vector-Based Predictive Aiming with Wind Compensation.
+// === TACTICAL BOT AI CONTROLLER (FLOCKING, 3-ZONE COMBAT, PREDICTIVE LEAD AIM & FLANKING) ===
+// Features:
+// 1. Spatial Separation Steering (< 50px inverse-distance repulsion) & Dynamic Angular Offsets
+// 2. Proactive 3-Zone Combat Movement (Long > 380px advance, Mid 180-380px strafe/cover, Close < 140px kite)
+//    + Low-HP (< 30%) Base Campfire Healing Retreat
+// 3. Predictive Lead Targeting (time = dist / snowballSpeed, targetPos + vel * time)
+//    + Balanced Gaussian Inaccuracy (±15-25px) + Teammate Line-of-Fire Guard
+// 4. Dedicated Flanker Role (top/bottom map edges) + Medic, Engineer, Rifleman & Horde Archetypes
 
-import { AIDifficulty, AIDifficultyParams, AIState, AIRole, Vector2D, UnitState } from '../types';
+import {
+  AIDifficulty,
+  AIDifficultyParams,
+  AIState,
+  AIRole,
+  CampfireData,
+  PlayerSnowWall,
+  SnowDriftZone,
+  Vector2D,
+  UnitState
+} from '../types';
 import { Unit } from '../entities/Unit';
 import { Obstacle, Snowbank, StoneWall, Boulder, PineTree } from '../entities/Obstacle';
 import { Snowball } from '../entities/Snowball';
@@ -14,52 +27,52 @@ import { MachineGunNest } from '../entities/MachineGunNest';
 
 export const DIFFICULTY_CONFIG: Record<AIDifficulty, AIDifficultyParams> = {
   easy: {
-    aimSpreadDeg: 35,
-    predictiveAim: false,
-    chargeDuration: 1.6,
-    dodgeChance: 0.0,
-    dodgeDelayMin: 0.35,
-    dodgeDelayMax: 0.55,
-    fovDegrees: 120,
-    jukeChance: 0.0,
-    repositionIntervalMin: 4.0,
-    repositionIntervalMax: 5.0,
-    aggression: 0.25,
-    seekCoverChance: 0.2,
-    anticipationChance: 0.0,
-    powerupDesire: 0.2
+    aimSpreadDeg: 18,
+    predictiveAim: true,
+    chargeDuration: 1.35,
+    dodgeChance: 0.12,
+    dodgeDelayMin: 0.3,
+    dodgeDelayMax: 0.48,
+    fovDegrees: 130,
+    jukeChance: 0.1,
+    repositionIntervalMin: 2.2,
+    repositionIntervalMax: 3.2,
+    aggression: 0.45,
+    seekCoverChance: 0.35,
+    anticipationChance: 0.1,
+    powerupDesire: 0.35
   },
   normal: {
-    aimSpreadDeg: 12,
+    aimSpreadDeg: 10,
     predictiveAim: true,
-    chargeDuration: 1.1,
-    dodgeChance: 0.5,
+    chargeDuration: 0.92,
+    dodgeChance: 0.48,
     dodgeDelayMin: 0.18,
     dodgeDelayMax: 0.26, // Humanized 180ms - 260ms reaction delay
-    fovDegrees: 150,
-    jukeChance: 0.25,
-    repositionIntervalMin: 2.0,
-    repositionIntervalMax: 3.0,
-    aggression: 0.55,
-    seekCoverChance: 0.7,
-    anticipationChance: 0.4,
-    powerupDesire: 0.65
+    fovDegrees: 155,
+    jukeChance: 0.32,
+    repositionIntervalMin: 1.1,
+    repositionIntervalMax: 2.0,
+    aggression: 0.72,
+    seekCoverChance: 0.72,
+    anticipationChance: 0.42,
+    powerupDesire: 0.68
   },
   hard: {
-    aimSpreadDeg: 3.5,
+    aimSpreadDeg: 5,
     predictiveAim: true,
-    chargeDuration: 0.58,
-    dodgeChance: 0.85,
+    chargeDuration: 0.56,
+    dodgeChance: 0.82,
     dodgeDelayMin: 0.12,
-    dodgeDelayMax: 0.22, // Humanized 120ms - 220ms reaction delay (no robotic 0ms insta-dodge!)
-    fovDegrees: 170,
+    dodgeDelayMax: 0.22, // Humanized 120ms - 220ms reaction delay
+    fovDegrees: 172,
     jukeChance: 0.55,
-    repositionIntervalMin: 1.0,
-    repositionIntervalMax: 1.8,
-    aggression: 0.9,
-    seekCoverChance: 0.95,
-    anticipationChance: 0.85,
-    powerupDesire: 0.95
+    repositionIntervalMin: 0.9,
+    repositionIntervalMax: 1.6,
+    aggression: 0.92,
+    seekCoverChance: 0.9,
+    anticipationChance: 0.82,
+    powerupDesire: 0.92
   }
 };
 
@@ -74,16 +87,28 @@ interface BotContext {
   role: AIRole;
   stateTimer: number;
   repositionTimer: number;
+  strafeTimer: number;
+  throwCooldown: number;
   assignedCover: Obstacle | null;
   targetPowerUp: PowerUp | null;
   flankSide: 'top' | 'bottom';
   pendingDodge: { delay: number; perpVec: Vector2D } | null;
   lastAnticipationCheck: number;
-  // Juke / Feint state
+  // Juke / Strafe & Dynamic Target Offset
   jukeTimer: number;
   strafeDir: number; // 1 or -1
-  // Low-HP panic snapshot flag
+  orbitAngle: number; // Dynamic angular spread so teammates never converge on one point
+  // Campfire retreat state (< 30% HP until healed >= 65% HP)
+  isHealingRetreat: boolean;
+  // Low-HP snapshot kiting flag
   isKiting: boolean;
+}
+
+interface CoverCandidate {
+  x: number;
+  y: number;
+  offset: number;
+  obstacle: Obstacle | null;
 }
 
 export class TacticalBotAI {
@@ -105,23 +130,40 @@ export class TacticalBotAI {
   }
 
   /**
-   * Retrieves or initializes the context for a bot, assigning a starting role
+   * Standard normal Gaussian random value N(0, 1) via Box-Muller transform, clamped to [-2.2, 2.2]
+   */
+  private gaussianRandom(): number {
+    let u = 0;
+    let v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    const z = Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+    return Math.max(-2.2, Math.min(2.2, z));
+  }
+
+  /**
+   * Retrieves or initializes the per-bot steering/tactical context with a unique angular offset
    */
   private getContext(bot: Unit, initialRole: AIRole): BotContext {
     let ctx = this.botContexts.get(bot.id);
     if (!ctx) {
+      const side: 'top' | 'bottom' = bot.id % 2 === 0 ? 'top' : 'bottom';
       ctx = {
-        state: 'SEEK_COVER',
+        state: 'BAIT_STRAFE',
         role: initialRole,
         stateTimer: 0,
-        repositionTimer: 0.4 + Math.random() * 1.2,
+        repositionTimer: 0.6 + Math.random() * 1.0,
+        strafeTimer: 1.0 + Math.random() * 1.0,
+        throwCooldown: 0.25 + Math.random() * 0.55,
         assignedCover: null,
         targetPowerUp: null,
-        flankSide: Math.random() < 0.5 ? 'top' : 'bottom',
+        flankSide: side,
         pendingDodge: null,
         lastAnticipationCheck: 0,
-        jukeTimer: 0.8 + Math.random() * 1.2,
-        strafeDir: Math.random() < 0.5 ? 1 : -1,
+        jukeTimer: 1.0 + Math.random() * 1.2,
+        strafeDir: side === 'top' ? -1 : 1,
+        orbitAngle: ((bot.id * 137.5) % 120 - 60) * (Math.PI / 180),
+        isHealingRetreat: false,
         isKiting: false
       };
       this.botContexts.set(bot.id, ctx);
@@ -130,21 +172,191 @@ export class TacticalBotAI {
   }
 
   /**
-   * Dynamic Squad Role Assignment:
-   * When 2+ bots spawn or during combat, balances:
-   * - 1 Distractor/Pusher: aggressive frontline presence, baits throws
-   * - 1 Flanker: takes wide perimeter angles to shoot behind cover
-   * - 1 Support/Artillery: backline high-arc predictive barrage
-   * Dynamically reassigns if a distractor falls or takes critical damage (<30% HP)
+   * 1. Spatial Flocking Separation Force (< 50px):
+   * Computes an inverse-distance repulsion vector pushing teammates apart whenever dist < 50px.
+   */
+  public computeSeparationVector(bot: Unit, teammates: Unit[]): Vector2D {
+    const minSep = 50;
+    let pushX = 0;
+    let pushY = 0;
+
+    for (const ally of teammates) {
+      if (!ally.isAlive || ally.id === bot.id) continue;
+      const dx = bot.x - ally.x;
+      const dy = bot.y - ally.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < minSep) {
+        if (dist < 0.01) {
+          // Deterministic break-out angle if overlapping on the exact same pixel
+          const ang = ((bot.id - ally.id) * 1.618) % (Math.PI * 2);
+          pushX += Math.cos(ang) * 75;
+          pushY += Math.sin(ang) * 75;
+        } else {
+          // Inverse-distance repulsion: stronger the closer teammates get
+          const strength = ((minSep - dist) / Math.max(dist, 8)) * 52;
+          pushX += (dx / dist) * strength;
+          pushY += (dy / dist) * strength;
+        }
+      }
+    }
+
+    // Cap repulsion spike to keep movement smooth and organic
+    const mag = Math.hypot(pushX, pushY);
+    if (mag > 110) {
+      pushX = (pushX / mag) * 110;
+      pushY = (pushY / mag) * 110;
+    }
+
+    return { x: pushX, y: pushY };
+  }
+
+  /**
+   * Moves bot toward (destX, destY) blended with anti-clumping separation force and smooth
+   * obstacle/trench-parapet gap steering so bots never snag nose-first on snow barriers!
+   */
+  private moveBotWithSeparation(
+    bot: Unit,
+    destX: number,
+    destY: number,
+    teammates: Unit[],
+    mapW: number,
+    mapH: number,
+    barriers: SnowBarrier[] = [],
+    obstacles: Obstacle[] = []
+  ): void {
+    const sep = this.computeSeparationVector(bot, teammates);
+    let targetX = destX + sep.x;
+    let targetY = destY + sep.y;
+
+    // Steer cleanly through trench parapet gaps whenever moving across a snow barrier
+    for (const bar of barriers) {
+      if (bar.destroyed) continue;
+      const barLeft = bar.x - 18;
+      const barRight = bar.x + bar.width + 18;
+      const barTop = bar.y - 22;
+      const barBottom = bar.y + bar.height + 22;
+
+      const crossingFromLeft = bot.x <= barLeft + 8 && targetX > barLeft && Math.abs(bot.x - barLeft) < 52;
+      const crossingFromRight = bot.x >= barRight - 8 && targetX < barRight && Math.abs(bot.x - barRight) < 52;
+      if ((crossingFromLeft || crossingFromRight) && bot.y >= barTop && bot.y <= barBottom) {
+        const distTop = Math.abs(bot.y - (bar.y - 28));
+        const distBot = Math.abs(bot.y - (bar.y + bar.height + 28));
+        const exitY = distTop <= distBot
+          ? Math.max(46, bar.y - 28)
+          : Math.min(mapH - 46, bar.y + bar.height + 28);
+        targetX = bot.x;
+        targetY = exitY;
+        break;
+      }
+    }
+
+    // Light sidestep around close rectangular obstacles blocking direct approach
+    for (const obs of obstacles) {
+      if (obs.destroyed || obs instanceof PineTree) continue;
+      const o = obs as Snowbank | StoneWall | Boulder;
+      const ox = o.x + o.width / 2;
+      const oy = o.y + o.height / 2;
+      const dx = ox - bot.x;
+      const dy = oy - bot.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 5 && dist < Math.max(o.width, o.height) * 0.65 + 24) {
+        const toDestX = targetX - bot.x;
+        const toDestY = targetY - bot.y;
+        if (dx * toDestX + dy * toDestY > 0) {
+          targetY += bot.y <= oy ? -38 : 38;
+        }
+      }
+    }
+
+    const fx = Math.max(46, Math.min(mapW - 46, targetX));
+    const fy = Math.max(46, Math.min(mapH - 46, targetY));
+    bot.moveTo(fx, fy);
+  }
+
+  /**
+   * 3b. Friendly-Fire Line-of-Sight Check:
+   * Returns true if any living teammate stands directly along the firing line between bot and aimPos.
+   */
+  public hasTeammateBlockingLineOfFire(bot: Unit, aimPos: Vector2D, teammates: Unit[]): boolean {
+    const shotDx = aimPos.x - bot.x;
+    const shotDy = aimPos.y - bot.y;
+    const shotDist = Math.hypot(shotDx, shotDy);
+    if (shotDist < 24) return false;
+
+    const dirX = shotDx / shotDist;
+    const dirY = shotDy / shotDist;
+    const corridorRadius = 24; // Unit radius (15px) + snowball clearance
+
+    for (const ally of teammates) {
+      if (!ally.isAlive || ally.id === bot.id) continue;
+      const toAllyX = ally.x - bot.x;
+      const toAllyY = ally.y - bot.y;
+      const proj = toAllyX * dirX + toAllyY * dirY;
+
+      // Only care about teammates strictly in front of us and before the target
+      if (proj > 10 && proj < shotDist - 12) {
+        const perpDist = Math.abs(toAllyX * -dirY + toAllyY * dirX);
+        if (perpDist < corridorRadius) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Safe Throw Initiator:
+   * Checks Arm Injury, cooldown, and teammate line-of-fire before starting a throw.
+   * If a teammate is directly in front, sidesteps laterally instead of hitting them in the back!
+   */
+  private tryInitiateThrow(
+    bot: Unit,
+    ctx: BotContext,
+    target: Unit,
+    teammates: Unit[],
+    params: AIDifficultyParams,
+    windSpeed: number,
+    mapW: number,
+    mapH: number,
+    preferHighArc: boolean = false
+  ): boolean {
+    if (!bot.canThrow || bot.state === UnitState.Charging || ctx.throwCooldown > 0) {
+      return false;
+    }
+
+    const dist = Math.hypot(target.x - bot.x, target.y - bot.y);
+    const willHighArc = preferHighArc || dist > 370;
+    const aimPos = this.calculateAimPoint(bot, target, params, windSpeed, willHighArc);
+
+    // Do not fire flat/low throws into the back of a teammate; sidestep to clear the firing lane!
+    if (!willHighArc && this.hasTeammateBlockingLineOfFire(bot, aimPos, teammates)) {
+      const dx = aimPos.x - bot.x;
+      const dy = aimPos.y - bot.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const perpX = (-dy / len) * ctx.strafeDir * 48;
+      const perpY = (dx / len) * ctx.strafeDir * 48;
+      this.moveBotWithSeparation(bot, bot.x + perpX, bot.y + perpY, teammates, mapW, mapH);
+      return false;
+    }
+
+    bot.startCharge(aimPos);
+    return true;
+  }
+
+  /**
+   * 4. Dynamic Squad Role Assignment:
+   * In 3v3 & squad modes, guarantees at least one dedicated 'flanker' pushing top/bottom edges
+   * while balancing frontline 'distractor' pushers and 'artillery' support.
    */
   private updateSquadRoles(bots: Unit[]): void {
     const aliveBots = bots.filter(b => b.isAlive);
     if (aliveBots.length === 0) return;
 
-    // Preserve archetype roles (guardian, sniper, rusher, vanguard, engineer, rifleman, raider, medic)
     const isArchetype = (r?: AIRole) =>
       r === 'guardian' || r === 'sniper' || r === 'rusher' || r === 'vanguard' ||
       r === 'engineer' || r === 'rifleman' || r === 'raider' || r === 'medic';
+
     aliveBots.forEach(b => {
       if (b.role && isArchetype(b.role)) {
         const ctx = this.getContext(b, b.role);
@@ -157,41 +369,38 @@ export class TacticalBotAI {
 
     if (tacticalBots.length === 1) {
       const sole = tacticalBots[0];
-      const ctx = this.getContext(sole, 'distractor');
-      ctx.role = sole.hp <= sole.maxHp * 0.35 ? 'artillery' : 'distractor';
+      const ctx = this.getContext(sole, 'flanker');
+      ctx.role = sole.hp <= sole.maxHp * 0.3 ? 'artillery' : 'flanker';
       sole.role = ctx.role;
       return;
     }
 
-    // Sort alive bots: healthiest first, then by X position (frontmost to backmost)
+    // Sort healthiest first, then closest to midline
     const sorted = [...tacticalBots].sort((a, b) => {
-      if (b.hp !== a.hp) return b.hp - a.hp; // Healthy bots take frontline pusher role
-      return a.team === 'enemy' ? a.x - b.x : b.x - a.x; // Closer to frontline
+      if (b.hp !== a.hp) return b.hp - a.hp;
+      return a.team === 'enemy' ? a.x - b.x : b.x - a.x;
     });
 
-    // Desired roles:
-    // Bot 0 (healthiest / front): distractor
-    // Bot 1: flanker
-    // Bot 2 (or more): artillery
-    const rolePlan: AIRole[] = ['distractor', 'flanker', 'artillery'];
-
+    // Ensure at least 1 Flanker (index 1 in 2+ combat squads; index 0 & 3 in bigger squads)
     sorted.forEach((bot, idx) => {
-      let desiredRole = rolePlan[Math.min(idx, rolePlan.length - 1)];
-
-      // Injured bot (<35% HP) must NOT be distractor, should fall back to artillery/support
-      if (bot.hp <= bot.maxHp * 0.35) {
+      let desiredRole: AIRole;
+      if (bot.hp < bot.maxHp * 0.3) {
+        desiredRole = 'artillery';
+      } else if (idx === 1 || (idx > 2 && idx % 3 === 1)) {
+        desiredRole = 'flanker';
+      } else if (idx % 3 === 0) {
+        desiredRole = 'distractor';
+      } else {
         desiredRole = 'artillery';
       }
 
       const ctx = this.getContext(bot, desiredRole);
       if (ctx.role !== desiredRole) {
-        // Role transition bark
-        if (desiredRole === 'distractor' && ctx.role !== 'distractor') {
-          bot.say('⚡ Taking the lead!', 1.4);
-        } else if (desiredRole === 'flanker' && ctx.role !== 'flanker') {
-          bot.say('🗡️ Moving to flank!', 1.4);
-        } else if (bot.hp <= bot.maxHp * 0.35 && ctx.role !== 'artillery') {
-          bot.say('🛡️ Falling back!', 1.4);
+        if (desiredRole === 'flanker') {
+          ctx.flankSide = idx % 2 === 1 ? 'top' : 'bottom';
+          bot.say('🗡️ Заходжу з флангу!', 1.3);
+        } else if (desiredRole === 'distractor' && ctx.role !== 'distractor') {
+          bot.say('⚡ Уперед!', 1.2);
         }
         ctx.role = desiredRole;
       }
@@ -214,14 +423,18 @@ export class TacticalBotAI {
     nests: MachineGunNest[] = [],
     allies: Unit[] = [],
     onMedicHeal?: (medic: Unit, targetX: number, targetY: number) => void,
-    onMedicIcePatch?: (medic: Unit) => void
+    onMedicIcePatch?: (medic: Unit) => void,
+    campfires: CampfireData[] = [],
+    playerWalls: PlayerSnowWall[] = [],
+    snowDrifts: SnowDriftZone[] = []
   ): void {
     const aliveTargets = enemyUnits.filter(u => u.isAlive);
     if (aliveTargets.length === 0) return;
 
     const params = DIFFICULTY_CONFIG[this.difficulty];
+    const teamAllies = (allies.length > 0 ? allies : bots).filter(a => a.isAlive);
 
-    // 1. Maintain Dynamic Squad Roles
+    // 1. Dynamic Squad Roles (guarantees a Flanker in 3v3 / squad battles)
     this.updateSquadRoles(bots);
 
     // 2. Update crossfire timer
@@ -232,8 +445,8 @@ export class TacticalBotAI {
       }
     }
 
-    // 3. Shared Squad Focus Target (e.g. low-HP or stunned enemy)
-    const squadFocusTarget = this.selectSquadFocusTarget(bots, aliveTargets);
+    // Track claimed cover spots this tick so teammates never stack behind the same obstacle
+    const claimedCoverCenters: Vector2D[] = [];
 
     bots.forEach((bot) => {
       if (!bot.canAct) return;
@@ -241,24 +454,31 @@ export class TacticalBotAI {
       const ctx = this.getContext(bot, bot.role || 'distractor');
       ctx.stateTimer += dt;
       ctx.repositionTimer -= dt;
+      ctx.strafeTimer -= dt;
+      ctx.throwCooldown = Math.max(0, ctx.throwCooldown - dt);
       ctx.lastAnticipationCheck += dt;
       ctx.jukeTimer -= dt;
 
-      // 3b. Wounded Crawl (< 20% HP): Slowly crawl backwards toward friendly cover!
+      // Gently drift bot's angular offset over time so formations stay fluid
+      ctx.orbitAngle += dt * 0.14 * ctx.strafeDir;
+      if (Math.abs(ctx.orbitAngle) > 1.15) {
+        ctx.orbitAngle = Math.sign(ctx.orbitAngle) * 1.15;
+      }
+
+      // 3a. Wounded Crawl (< 20% HP): Crawl toward nearest friendly base campfire!
       if (bot.isCrawling) {
         ctx.state = 'CRAWL_BACK';
-        const safeX = bot.team === 'player' ? 165 : mapW - 165;
-        const safeY = Math.max(90, Math.min(mapH - 90, bot.y));
+        const fire = this.findNearestFriendlyCampfire(bot, campfires);
+        const safeX = fire ? fire.x : (bot.team === 'player' ? 105 : mapW - 105);
+        const safeY = fire ? fire.y : Math.max(90, Math.min(mapH - 90, bot.y));
         bot.targetX = safeX;
         bot.targetY = safeY;
         bot.state = UnitState.Crawling;
-        // Keep facing toward enemies while crawling backwards!
         bot.facing = bot.team === 'player' ? 1 : -1;
         return;
       }
 
-      // 3c. Combat Medic AI: Approach wounded/crawling teammates & toss hot thermoses (+35 HP + Earmuff shield)
-      // Also drops defensive Slippery Ice Patches when enemies push close!
+      // 3b. Combat Medic AI: Heal wounded/injured allies & keep separation
       if (ctx.role === 'medic' && onMedicHeal) {
         if (onMedicIcePatch && bot.icePatchCooldown <= 0) {
           const closeEnemy = aliveTargets.find(e => Math.hypot(e.x - bot.x, e.y - bot.y) < 210);
@@ -268,9 +488,8 @@ export class TacticalBotAI {
           }
         }
 
-        const friendlySquad = (allies.length > 0 ? allies : bots).filter(a => a.isAlive && a.team === bot.team);
-        const wounded = friendlySquad
-          .filter(a => a.id !== bot.id && (a.hp < a.maxHp * 0.92 || a.hasLegInjury || a.hasArmInjury))
+        const wounded = teamAllies
+          .filter(a => a.team === bot.team && a.id !== bot.id && (a.hp < a.maxHp * 0.92 || a.hasLegInjury || a.hasArmInjury))
           .sort((a, b) => {
             if (a.isCrawling !== b.isCrawling) return a.isCrawling ? -1 : 1;
             const aInj = a.hasLegInjury || a.hasArmInjury ? 1 : 0;
@@ -284,103 +503,113 @@ export class TacticalBotAI {
           const dist = Math.hypot(patient.x - bot.x, patient.y - bot.y);
           ctx.state = 'HEAL_ALLY';
 
-          if (dist > 255) {
-            bot.moveTo(
-              patient.x + (bot.team === 'player' ? -60 : 60),
-              patient.y
+          if (dist > 250) {
+            this.moveBotWithSeparation(
+              bot,
+              patient.x + (bot.team === 'player' ? -68 : 68),
+              patient.y,
+              teamAllies,
+              mapW,
+              mapH
             );
           } else {
             bot.facing = patient.x >= bot.x ? 1 : -1;
             if (bot.medicHealCooldown <= 0) {
-              bot.medicHealCooldown = 2.8;
+              bot.medicHealCooldown = 2.6;
               onMedicHeal(bot, patient.x, patient.y);
-              bot.say('☕ Гарячий термос!', 1.3);
-            } else if (dist > 140) {
-              bot.moveTo(patient.x + (bot.team === 'player' ? -45 : 45), patient.y);
+              bot.say('☕ Гарячий термос!', 1.2);
+            } else {
+              // Keep safe spacing while waiting on heal cooldown
+              this.moveBotWithSeparation(
+                bot,
+                patient.x + (bot.team === 'player' ? -78 : 78),
+                patient.y + ctx.strafeDir * 35,
+                teamAllies,
+                mapW,
+                mapH
+              );
             }
           }
           return;
         }
       }
 
-      // 4. Juking / Feint System (Direction Reversal or Sidestep Tap)
-      this.evaluateJuking(dt, bot, ctx, params);
+      // 4. Reactive Dodge & Juking
+      this.evaluateJuking(dt, bot, ctx, params, teamAllies, mapW, mapH);
+      this.evaluateDodge(dt, bot, ctx, snowballs, params, teamAllies, mapW, mapH);
 
-      // 5. Humanized Reactive Dodge (with 120ms-250ms reaction delay & FOV check)
-      this.evaluateDodge(dt, bot, ctx, snowballs, params);
-
-      // If actively dodging, bot is executing quick evasion movement
       if (ctx.state === 'DODGE') {
-        if (ctx.stateTimer > 0.42) {
-          ctx.state = 'SEEK_COVER';
+        if (ctx.stateTimer > 0.38) {
+          ctx.state = 'BAIT_STRAFE';
           ctx.stateTimer = 0;
         }
         return;
       }
 
-      // 6. Threat Anticipation: detect when an enemy aims at this bot
+      // 5. Threat Anticipation
       if (ctx.lastAnticipationCheck > 0.22) {
         ctx.lastAnticipationCheck = 0;
-        this.evaluateAnticipation(bot, ctx, aliveTargets, params);
+        this.evaluateAnticipation(bot, ctx, aliveTargets, params, teamAllies, mapW, mapH);
       }
 
-      // 7. Unit Charging / Throw State (immediately cancelled if unit has localized Arm Injury!)
+      // 6. Active Charging State (aborts on Arm Injury or teammate stepping into firing lane)
       if (bot.state === UnitState.Charging) {
         if (!bot.canThrow) {
           bot.chargePower = 0;
           bot.aimTarget = null;
           bot.state = UnitState.Idle;
         } else {
-          this.handleChargingState(dt, bot, ctx, params, onThrow);
+          this.handleChargingState(dt, bot, ctx, params, teamAllies, onThrow);
           return;
         }
       }
 
-      // 8. Low-HP Panic & Kiting (<35% HP)
-      if (bot.hp <= bot.maxHp * 0.35) {
-        ctx.isKiting = true;
-        if (ctx.state !== 'RETREAT' && ctx.state !== 'GET_POWERUP') {
+      // 7. Low-HP Campfire Healing Retreat (< 30% HP -> retreat to nearest friendly base campfire!)
+      const hpRatio = bot.hp / Math.max(1, bot.maxHp);
+      if (hpRatio < 0.3) {
+        if (!ctx.isHealingRetreat) {
+          ctx.isHealingRetreat = true;
+          ctx.isKiting = true;
           ctx.state = 'RETREAT';
           ctx.stateTimer = 0;
-          if (Math.random() < 0.25) bot.say('Falling back to cover!', 1.3);
+          bot.say('🔥 До багаття!', 1.3);
         }
-      } else {
+      } else if (ctx.isHealingRetreat && hpRatio >= 0.65) {
+        // Healed up sufficiently — rejoin the battle!
+        ctx.isHealingRetreat = false;
         ctx.isKiting = false;
+        ctx.state = ctx.role === 'flanker' ? 'FLANK' : 'BAIT_STRAFE';
+        ctx.stateTimer = 0;
+      } else if (!ctx.isHealingRetreat) {
+        ctx.isKiting = hpRatio < 0.45;
       }
 
-      // 9. Cover Health Check (if assigned cover broken, immediately relocate)
+      // 8. Cover Health Check
       if (ctx.assignedCover && ctx.assignedCover.destroyed) {
         ctx.assignedCover = null;
-        if (Math.random() < 0.5) bot.say('🏃 Cover lost!', 1.3);
-        ctx.state = 'RETREAT';
-        ctx.stateTimer = 0;
       }
 
-      // 9b. Engineer Role: Active barrier & machine gun maintenance in trench
+      // 9. Engineer Role (Trench Warfare)
       if (ctx.role === 'engineer') {
         const repairableBarriers = barriers.filter(b => b.team === bot.team && b.isRepairable);
         const repairableNests = nests.filter(n => n.team === bot.team && n.hp < n.maxHp);
-
         const repairTarget = repairableBarriers.length > 0
           ? repairableBarriers[0]
           : repairableNests.length > 0 ? repairableNests[0] : null;
 
         if (repairTarget) {
-          const targetX = repairTarget.x + (bot.team === 'player' ? -22 : 22);
+          const targetX = repairTarget.x + (bot.team === 'player' ? -24 : 24);
           const targetY = repairTarget.y;
           const dist = Math.hypot(targetX - bot.x, targetY - bot.y);
 
           if (dist > 34) {
             (bot as any).isRepairing = false;
-            bot.moveTo(targetX, targetY);
+            this.moveBotWithSeparation(bot, targetX, targetY, teamAllies, mapW, mapH);
           } else {
             bot.setPosition(bot.x, bot.y);
             bot.facing = repairTarget.x >= bot.x ? 1 : -1;
             (bot as any).isRepairing = true;
             repairTarget.repair(dt * 3.2);
-            if (Math.random() < 0.02 && !bot.speechText) {
-              bot.say('Repairing fortifications! 🔨', 1.2);
-            }
           }
           return;
         } else {
@@ -388,55 +617,37 @@ export class TacticalBotAI {
         }
       }
 
-      // 9c. Rifleman Role: "Pop Up & Shoot", duck back down into trench, and man unmanned machine guns
+      // 9b. Rifleman / Vanguard MG Nest Manning (Trench Warfare)
       if (ctx.role === 'rifleman' || ctx.role === 'vanguard') {
-        if (bot.isManningGun) {
-          // Dedicated gunner actively holding the mount
-          return;
-        }
-
-        // Evaluate unmanned friendly machine guns
+        if (bot.isManningGun) return;
         const freeNest = nests.find(n => n.team === bot.team && !n.destroyed && !n.isManned);
         if (freeNest) {
           const slot = freeNest.getGunnerSlot();
-          const dist = Math.hypot(slot.x - bot.x, slot.y - bot.y);
-          if (dist > 18) {
-            bot.moveTo(slot.x, slot.y);
-            if (Math.random() < 0.02 && !bot.speechText) {
-              bot.say('Manning machine gun! 🔫', 1.2);
-            }
-            return;
+          if (Math.hypot(slot.x - bot.x, slot.y - bot.y) > 18) {
+            this.moveBotWithSeparation(bot, slot.x, slot.y, teamAllies, mapW, mapH);
           } else {
             freeNest.mannedBy = bot;
             bot.isManningGun = true;
             bot.facing = bot.team === 'player' ? 1 : -1;
             bot.setPosition(slot.x, slot.y);
-            return;
-          }
-        }
-
-        if (ctx.state === 'TRENCH_DUCK') {
-          // Wait in safe trench cover
-          if (ctx.stateTimer > 1.3) {
-            ctx.state = 'PEEK_AND_AIM';
-            ctx.stateTimer = 0;
-            // Pop up to parapet position
-            const parapetX = bot.team === 'player' ? 185 : 615;
-            bot.moveTo(parapetX, bot.y);
           }
           return;
         }
       }
 
-      // 10. Utility AI Decision Cycle
-      this.runUtilityAIDecision(
-        dt,
+      // 10. Core Proactive 3-Zone Tactical Decision Engine
+      this.runProactiveTacticalAI(
         bot,
         ctx,
-        squadFocusTarget,
         aliveTargets,
+        teamAllies,
         obstacles,
+        barriers,
+        playerWalls,
+        snowDrifts,
+        campfires,
         powerups,
+        claimedCoverCenters,
         params,
         windSpeed,
         mapW,
@@ -446,174 +657,352 @@ export class TacticalBotAI {
   }
 
   /**
-   * Juking / Feint Mechanics:
-   * During movement or while in player sightline, occasionally reverse direction
-   * or tap sideways to bait player throws and create misses.
+   * Core Proactive Combat & Movement Engine:
+   * - Campfire Healing Retreat (< 30% HP)
+   * - Power-Up Capture
+   * - Dedicated Flanker Top/Bottom Edge Maneuvering
+   * - 3 Combat Zones:
+   *   * Long (> 380px): Aggressive advance forward toward the frontline (with dynamic offset angle)
+   *   * Mid (180–380px): Combat strafing (1–2s lateral bursts between throws) & cover-seeking
+   *   * Close (< 140px): Step back while firing if health is low
    */
-  private evaluateJuking(_dt: number, bot: Unit, ctx: BotContext, params: AIDifficultyParams): void {
-    if (params.jukeChance <= 0) return;
+  private runProactiveTacticalAI(
+    bot: Unit,
+    ctx: BotContext,
+    targets: Unit[],
+    teammates: Unit[],
+    obstacles: Obstacle[],
+    barriers: SnowBarrier[],
+    playerWalls: PlayerSnowWall[],
+    snowDrifts: SnowDriftZone[],
+    campfires: CampfireData[],
+    powerups: PowerUp[],
+    claimedCoverCenters: Vector2D[],
+    params: AIDifficultyParams,
+    windSpeed: number,
+    mapW: number,
+    mapH: number
+  ): void {
+    // Nearest enemy determines combat range zone; priority target used for firing
+    const nearestEnemy = this.findNearestTarget(bot, targets);
+    const primaryTarget = this.selectPriorityTarget(bot, targets) || nearestEnemy;
+    if (!nearestEnemy || !primaryTarget) return;
 
-    if (ctx.jukeTimer <= 0) {
-      ctx.jukeTimer = 0.8 + Math.random() * 1.4;
+    const distToNearest = Math.hypot(nearestEnemy.x - bot.x, nearestEnemy.y - bot.y);
+    const hpRatio = bot.hp / Math.max(1, bot.maxHp);
 
-      if (Math.random() < params.jukeChance) {
-        // Reverse strafe direction
-        ctx.strafeDir = -ctx.strafeDir;
+    // A. Low-HP Campfire Healing Retreat (< 30% HP until healed >= 65% HP)
+    if (ctx.isHealingRetreat) {
+      this.executeCampfireRetreat(bot, ctx, nearestEnemy, campfires, obstacles, barriers, teammates, params, windSpeed, mapW, mapH);
+      return;
+    }
 
-        // If moving, apply a quick lateral twitch
-        if (bot.state === UnitState.Moving) {
-          const lateralY = bot.y + ctx.strafeDir * 24;
-          bot.moveTo(bot.targetX, lateralY);
-          if (Math.random() < 0.2) bot.say('⚡ Juke!', 0.8);
+    // B. High-value Power-Up Pickup
+    const powerUpUtility = this.calculatePowerUpUtility(bot, powerups, params);
+    if (powerUpUtility.powerup && powerUpUtility.score > 70) {
+      ctx.state = 'GET_POWERUP';
+      ctx.targetPowerUp = powerUpUtility.powerup;
+      this.moveBotWithSeparation(bot, powerUpUtility.powerup.x, powerUpUtility.powerup.y, teammates, mapW, mapH, barriers, obstacles);
+      return;
+    }
+
+    // ZONE 1 — CLOSE RANGE (< 140px): Step back while firing if health is low (applies to ALL roles!)
+    if (distToNearest < 140) {
+      const shouldStepBack = hpRatio < 0.65 || ctx.role === 'sniper' || ctx.role === 'artillery' || ctx.role !== 'rusher';
+      if (shouldStepBack) {
+        ctx.state = 'RETREAT';
+        const awayDx = bot.x - nearestEnemy.x;
+        const awayDy = bot.y - nearestEnemy.y;
+        const awayLen = Math.hypot(awayDx, awayDy) || 1;
+        // Backpedal + slight lateral strafe so bot doesn't walk straight into a wall
+        const stepX = bot.x + (awayDx / awayLen) * 115 + (-awayDy / awayLen) * ctx.strafeDir * 42;
+        const stepY = bot.y + (awayDy / awayLen) * 115 + (awayDx / awayLen) * ctx.strafeDir * 42;
+        this.moveBotWithSeparation(bot, stepX, stepY, teammates, mapW, mapH, barriers, obstacles);
+      } else {
+        // Full-HP rusher keeps lateral pressure
+        const strafeY = Math.max(70, Math.min(mapH - 70, bot.y + ctx.strafeDir * 60));
+        this.moveBotWithSeparation(bot, bot.x, strafeY, teammates, mapW, mapH, barriers, obstacles);
+      }
+
+      // Fire rapidly while stepping back!
+      this.tryInitiateThrow(bot, ctx, nearestEnemy, teammates, params, windSpeed, mapW, mapH, false);
+      return;
+    }
+
+    // C. Dedicated Flanker Role (moves along top or bottom edges to attack from flank angles!)
+    if (ctx.role === 'flanker') {
+      this.executeFlank(bot, ctx, primaryTarget, teammates, barriers, obstacles, params, windSpeed, mapW, mapH);
+      return;
+    }
+
+    // D. Crossfire Synchronization if a flanker opened an angle
+    if (this.pendingCrossfire && this.pendingCrossfire.initiatorId !== bot.id) {
+      const cfTarget = targets.find(t => t.id === this.pendingCrossfire?.targetId && t.isAlive);
+      if (cfTarget) {
+        const cfDist = Math.hypot(cfTarget.x - bot.x, cfTarget.y - bot.y);
+        if (cfDist <= 560 && this.tryInitiateThrow(bot, ctx, cfTarget, teammates, params, windSpeed, mapW, mapH, cfDist > 380)) {
+          ctx.state = 'CROSSFIRE_SYNC';
+          ctx.stateTimer = 0;
+          return;
         }
       }
     }
-  }
 
-  /**
-   * Field of View (FOV) Limit Check:
-   * Returns true if (targetX, targetY) is within the bot's front vision cone.
-   */
-  private isInFieldOfView(bot: Unit, targetX: number, targetY: number, fovDeg: number): boolean {
-    const dx = targetX - bot.x;
-    const dy = targetY - bot.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 0.001) return true;
+    // ZONE 2 — LONG RANGE (> 380px): Aggressive advance forward toward the frontline!
+    if (distToNearest > 380) {
+      ctx.state = 'BAIT_STRAFE';
+      const toEnemyAngle = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
+      // Dynamic offset angle around target prevents bots converging on the exact same coordinate!
+      const approachAngle = toEnemyAngle + ctx.orbitAngle * 0.45;
+      const desiredRange = ctx.role === 'sniper' || ctx.role === 'artillery' ? 330 : 255;
+      const destX = nearestEnemy.x - Math.cos(approachAngle) * desiredRange;
+      const destY = nearestEnemy.y - Math.sin(approachAngle) * desiredRange;
 
-    // Facing vector: (bot.facing, 0)
-    const facingX = bot.facing >= 0 ? 1 : -1;
-    const dot = (dx / dist) * facingX; // dot product with horizontal facing vector
+      this.moveBotWithSeparation(bot, destX, destY, teammates, mapW, mapH, barriers, obstacles);
 
-    const halfFovRad = ((fovDeg / 2) * Math.PI) / 180;
-    const minDot = Math.cos(halfFovRad);
-
-    return dot >= minDot;
-  }
-
-  /**
-   * Humanized Reactive Dodge:
-   * - Checks incoming trajectory intersection.
-   * - Checks Field-of-View: if snowball is in blind spot behind bot, bot only detects
-   *   it when it is within close proximity (< 48px) or after a surprise hearing delay.
-   * - Enforces artificial reaction delay (120ms – 250ms), preventing robotic 0ms insta-dodges.
-   */
-  private evaluateDodge(
-    dt: number,
-    bot: Unit,
-    ctx: BotContext,
-    snowballs: Snowball[],
-    params: AIDifficultyParams
-  ): void {
-    // If pending dodge delay is counting down
-    if (ctx.pendingDodge) {
-      ctx.pendingDodge.delay -= dt;
-      if (ctx.pendingDodge.delay <= 0) {
-        const perp = ctx.pendingDodge.perpVec;
-        const dodgeDist = this.difficulty === 'hard' ? 52 : 36;
-        bot.moveTo(bot.x + perp.x * dodgeDist, bot.y + perp.y * dodgeDist);
-        ctx.state = 'DODGE';
-        ctx.stateTimer = 0;
-        ctx.pendingDodge = null;
-
-        const taunts = ['💨 Too slow!', '⚡ Dodged!', 'Nice try!'];
-        if (Math.random() < 0.4) bot.say(taunts[Math.floor(Math.random() * taunts.length)], 1.0);
+      // Take opportunistic long-range high-arc throws while advancing if within lob range
+      if (distToNearest < 640 && ctx.throwCooldown <= 0 && Math.random() < 0.08 + params.aggression * 0.08) {
+        this.tryInitiateThrow(bot, ctx, primaryTarget, teammates, params, windSpeed, mapW, mapH, true);
       }
       return;
     }
 
-    if (params.dodgeChance <= 0) return;
-
-    for (const sb of snowballs) {
-      if (sb.dead || sb.ownerTeam === bot.team) continue;
-
-      const dx = sb.ex - sb.sx;
-      const dy = sb.ey - sb.sy;
-      const len = Math.hypot(dx, dy) + 0.001;
-
-      // Distance from bot to projected landing spot
-      const distToLanding = Math.hypot(sb.ex - bot.x, sb.ey - bot.y);
-      if (distToLanding < 52) {
-        // Field of View Check: Is snowball approaching from within bot's front view?
-        const canSee = this.isInFieldOfView(bot, sb.cx, sb.groundY, params.fovDegrees);
-        const distToBall = Math.hypot(sb.cx - bot.x, sb.groundY - bot.y);
-
-        // If in rear blind spot and far away, bot hasn't noticed it yet!
-        if (!canSee && distToBall > 50) {
-          continue;
-        }
-
-        // Roll dodge success
-        if (Math.random() < params.dodgeChance) {
-          const perpX = -dy / len;
-          const perpY =  dx / len;
-          const side = Math.random() < 0.5 ? 1 : -1;
-          const perpVec = { x: perpX * side, y: perpY * side };
-
-          // Humanized Reaction Delay: 120ms to 250ms
-          let reactionDelay = params.dodgeDelayMin + Math.random() * (params.dodgeDelayMax - params.dodgeDelayMin);
-
-          // If coming from blind spot, add surprise lag (+120ms)
-          if (!canSee) {
-            reactionDelay += 0.12;
-            if (Math.random() < 0.3) bot.say('Hear something?!', 0.8);
-          }
-
-          ctx.pendingDodge = { delay: reactionDelay, perpVec };
-          break;
-        }
+    // ZONE 3 — MID RANGE (180–380px) & Tight Combat (140–180px):
+    // Short 1-2s lateral combat strafing between throws + seeking nearby cover behind snowdrifts/walls!
+    if (ctx.strafeTimer <= 0) {
+      ctx.strafeTimer = 1.0 + Math.random() * 1.0; // Short 1-2s lateral combat movements
+      ctx.strafeDir = -ctx.strafeDir;
+      if (Math.random() < params.seekCoverChance * 0.55 && ctx.role !== 'rusher') {
+        ctx.state = 'SEEK_COVER';
+      } else {
+        ctx.state = 'BAIT_STRAFE';
       }
+      ctx.stateTimer = 0;
     }
+
+    if (ctx.state === 'SEEK_COVER') {
+      const cover = this.findBestMidrangeCover(bot, nearestEnemy, obstacles, playerWalls, snowDrifts, claimedCoverCenters, mapW);
+      if (cover) {
+        ctx.assignedCover = cover.obstacle;
+        claimedCoverCenters.push({ x: cover.x, y: cover.y });
+        const coverPos = this.computeCoverSpot(cover, nearestEnemy, ctx.orbitAngle);
+        this.moveBotWithSeparation(bot, coverPos.x, coverPos.y, teammates, mapW, mapH, barriers, obstacles);
+
+        const distToCover = Math.hypot(bot.x - coverPos.x, bot.y - coverPos.y);
+        if (distToCover < 30 || ctx.stateTimer > 1.2) {
+          this.tryInitiateThrow(bot, ctx, primaryTarget, teammates, params, windSpeed, mapW, mapH, distToNearest > 320);
+        }
+        return;
+      }
+      ctx.state = 'BAIT_STRAFE';
+    }
+
+    // Active Mid-Range Combat Strafing (perpendicular to enemy + gentle range maintenance around ~265px)
+    const dx = nearestEnemy.x - bot.x;
+    const dy = nearestEnemy.y - bot.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const perpX = -ny * ctx.strafeDir;
+    const perpY = nx * ctx.strafeDir;
+
+    const idealRange = ctx.role === 'rusher' ? 185 : ctx.role === 'artillery' || ctx.role === 'sniper' ? 330 : 255;
+    const radialPush = Math.max(-75, Math.min(75, dist - idealRange));
+    const strafeStep = 78;
+
+    const destX = bot.x + perpX * strafeStep + nx * radialPush;
+    const destY = bot.y + perpY * strafeStep + ny * radialPush;
+    this.moveBotWithSeparation(bot, destX, destY, teammates, mapW, mapH, barriers, obstacles);
+
+    // Fire proactively between strafe movements!
+    this.tryInitiateThrow(bot, ctx, primaryTarget, teammates, params, windSpeed, mapW, mapH, distToNearest > 335);
   }
 
   /**
-   * Threat Anticipation:
-   * When an enemy is charging a throw aimed in this bot's direction,
-   * smart bots begin evasive maneuvers before the snowball is released.
+   * 4. Flanker Role:
+   * Navigates along the top or bottom battlefield edge to attack enemy fighters from wide flanking angles.
    */
-  private evaluateAnticipation(
+  private executeFlank(
     bot: Unit,
     ctx: BotContext,
-    targets: Unit[],
-    params: AIDifficultyParams
+    target: Unit,
+    teammates: Unit[],
+    barriers: SnowBarrier[],
+    obstacles: Obstacle[],
+    params: AIDifficultyParams,
+    windSpeed: number,
+    mapW: number,
+    mapH: number
   ): void {
-    if (params.anticipationChance <= 0 || ctx.pendingDodge) return;
+    if (ctx.repositionTimer <= 0) {
+      ctx.repositionTimer = 4.5 + Math.random() * 2.5;
+      if (Math.random() < 0.35) {
+        ctx.flankSide = ctx.flankSide === 'top' ? 'bottom' : 'top';
+      }
+    }
 
-    for (const enemy of targets) {
-      if (enemy.state === UnitState.Charging && enemy.aimTarget) {
-        const canSeeThreat = this.isInFieldOfView(bot, enemy.x, enemy.y, params.fovDegrees);
-        if (!canSeeThreat) continue;
+    // Top or bottom edge lane (far from center head-on line!)
+    const edgeY = ctx.flankSide === 'top'
+      ? 62 + (bot.id % 3) * 14
+      : mapH - 62 - (bot.id % 3) * 14;
 
-        const aimDist = Math.hypot(enemy.aimTarget.x - bot.x, enemy.aimTarget.y - bot.y);
-        if (aimDist < 48) {
-          if (Math.random() < params.anticipationChance) {
-            // Evasive repositioning
-            const dirX = bot.x - enemy.x;
-            const dirY = bot.y - enemy.y;
-            const len = Math.hypot(dirX, dirY) + 0.001;
-            const side = Math.random() < 0.5 ? 1 : -1;
-            const shiftX = (-dirY / len) * 45 * side;
-            const shiftY = (dirX / len) * 45 * side;
+    // Push dynamically past midline toward enemy's flank X position
+    const pushDir = bot.team === 'enemy' ? -1 : 1;
+    const desiredFlankX = Math.max(
+      150,
+      Math.min(mapW - 150, target.x - pushDir * 175)
+    );
 
-            bot.moveTo(bot.x + shiftX, bot.y + shiftY);
-            ctx.state = 'DODGE';
-            ctx.stateTimer = 0;
-            if (Math.random() < 0.35) bot.say('👀 Incoming aim!', 1.0);
-            break;
-          }
-        }
+    const distToEdgeY = Math.abs(bot.y - edgeY);
+    let destX: number;
+    let destY: number;
+
+    if (distToEdgeY > 85) {
+      destX = bot.x + pushDir * 130;
+      destY = edgeY;
+    } else {
+      destX = desiredFlankX;
+      destY = edgeY + Math.sin(ctx.stateTimer * 2.1) * 24;
+    }
+
+    this.moveBotWithSeparation(bot, destX, destY, teammates, mapW, mapH, barriers, obstacles);
+
+    const distToTarget = Math.hypot(target.x - bot.x, target.y - bot.y);
+    if (distToTarget < 460) {
+      if (this.tryInitiateThrow(bot, ctx, target, teammates, params, windSpeed, mapW, mapH, distToTarget > 350)) {
+        this.pendingCrossfire = {
+          targetId: target.id,
+          initiatorId: bot.id,
+          timeRemaining: 1.5
+        };
       }
     }
   }
 
   /**
-   * Handles charging throw updates and releases:
-   * Low-HP bots execute rapid snapshots (~0.35-0.45 power) instead of long stationary charges!
+   * 2b. Low-HP Campfire Retreat (< 30% HP):
+   * Sprints back to the nearest friendly base campfire for +4 HP/sec aura healing while firing defensive snapshots.
+   */
+  private executeCampfireRetreat(
+    bot: Unit,
+    ctx: BotContext,
+    threat: Unit,
+    campfires: CampfireData[],
+    obstacles: Obstacle[],
+    barriers: SnowBarrier[],
+    teammates: Unit[],
+    params: AIDifficultyParams,
+    windSpeed: number,
+    mapW: number,
+    mapH: number
+  ): void {
+    const fire = this.findNearestFriendlyCampfire(bot, campfires);
+    if (fire) {
+      const angle = ctx.orbitAngle;
+      const goalX = fire.x + Math.cos(angle) * 26;
+      const goalY = fire.y + Math.sin(angle) * 26;
+      this.moveBotWithSeparation(bot, goalX, goalY, teammates, mapW, mapH, barriers, obstacles);
+    } else {
+      const durableCover = obstacles.filter(
+        o => !o.destroyed && (o instanceof PineTree || o instanceof Boulder || o instanceof StoneWall)
+      );
+      const best = this.findBestObstacle(bot, durableCover);
+      if (best) {
+        const pos = this.computeCoverSpot(best, threat, ctx.orbitAngle);
+        this.moveBotWithSeparation(bot, pos.x, pos.y, teammates, mapW, mapH, barriers, obstacles);
+      } else {
+        const backX = bot.team === 'enemy' ? mapW - 110 : 110;
+        const backY = Math.max(90, Math.min(mapH - 90, bot.y + ctx.strafeDir * 35));
+        this.moveBotWithSeparation(bot, backX, backY, teammates, mapW, mapH, barriers, obstacles);
+      }
+    }
+
+    const distToThreat = Math.hypot(threat.x - bot.x, threat.y - bot.y);
+    if (distToThreat < 310) {
+      this.tryInitiateThrow(bot, ctx, threat, teammates, params, windSpeed, mapW, mapH, false);
+    }
+  }
+
+  private findNearestFriendlyCampfire(bot: Unit, campfires: CampfireData[]): CampfireData | null {
+    let best: CampfireData | null = null;
+    let bestDist = Infinity;
+    for (const f of campfires) {
+      if (f.team !== bot.team || f.life <= 0) continue;
+      const d = Math.hypot(f.x - bot.x, f.y - bot.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = f;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * 3. Predictive Lead Aiming (time = distance / snowballSpeed, targetPos + velocity * time)
+   * + Wind Compensation + Balanced Gaussian Inaccuracy (±15-25px typical offset).
+   */
+  public calculateAimPoint(
+    bot: Unit,
+    target: Unit,
+    params: AIDifficultyParams,
+    windSpeed: number = 0,
+    isHighArc: boolean = false
+  ): Vector2D {
+    const dist = Math.hypot(target.x - bot.x, target.y - bot.y);
+    const snowballSpeed = isHighArc ? 680 : 430;
+    const travelTime = Math.max(0.24, Math.min(1.5, dist / snowballSpeed));
+
+    let aimX = target.x;
+    let aimY = target.y;
+
+    // Predictive Lead Targeting: targetPos + velocity * travelTime
+    if (params.predictiveAim) {
+      let vx = target.vx;
+      let vy = target.vy;
+
+      // Fallback to movement vector if unit just started moving before vx/vy integrated
+      if (Math.hypot(vx, vy) < 8 && target.state === UnitState.Moving) {
+        const mdx = target.targetX - target.x;
+        const mdy = target.targetY - target.y;
+        const mdist = Math.hypot(mdx, mdy);
+        if (mdist > 2) {
+          const spd = target.effectiveSpeed || 150;
+          vx = (mdx / mdist) * spd;
+          vy = (mdy / mdist) * spd;
+        }
+      }
+
+      const leadFactor = this.difficulty === 'hard' ? 1.0 : this.difficulty === 'normal' ? 0.88 : 0.65;
+      aimX += vx * travelTime * leadFactor;
+      aimY += vy * travelTime * leadFactor;
+    }
+
+    // Wind drift compensation
+    if (windSpeed !== 0 && this.difficulty !== 'easy') {
+      const compFactor = this.difficulty === 'hard' ? 0.92 : 0.7;
+      aimX -= windSpeed * travelTime * 0.64 * compFactor;
+    }
+
+    // Balanced Gaussian Inaccuracy Offset (±15-25px typical radius so bots remain beatable!)
+    const sigmaPx = this.difficulty === 'hard' ? 14 : this.difficulty === 'normal' ? 19 : 26;
+    const offsetX = this.gaussianRandom() * sigmaPx;
+    const offsetY = this.gaussianRandom() * sigmaPx;
+
+    return {
+      x: aimX + offsetX,
+      y: aimY + offsetY
+    };
+  }
+
+  /**
+   * Handles active throw charging and release (including final ally friendly-fire guard)
    */
   private handleChargingState(
     dt: number,
     bot: Unit,
     ctx: BotContext,
     params: AIDifficultyParams,
+    teammates: Unit[],
     onThrow: (shooter: Unit, targetX: number, targetY: number, power: number) => void
   ): void {
     if (!bot.aimTarget) {
@@ -624,413 +1013,164 @@ export class TacticalBotAI {
     bot.chargeDuration = params.chargeDuration;
     bot.updateCharge(bot.aimTarget, dt);
 
-    // If bot is in panic/kiting mode (<30% HP), release fast defensive snapshot throw!
-    // Horde & Trench Archetype specific charge thresholds:
+    const aimDist = Math.hypot(bot.aimTarget.x - bot.x, bot.aimTarget.y - bot.y);
     let targetChargeThreshold: number;
-    if (ctx.isKiting) {
-      targetChargeThreshold = 0.38; // Fast snapshot
+    if (ctx.isKiting || ctx.isHealingRetreat || aimDist < 170) {
+      targetChargeThreshold = 0.36; // Fast snap throw in close quarters or retreat
+    } else if (aimDist > 360 || ctx.role === 'sniper' || ctx.role === 'artillery') {
+      targetChargeThreshold = 0.82; // High-arc long-range lob
     } else if (ctx.role === 'rusher' || ctx.role === 'raider') {
-      targetChargeThreshold = 0.42; // Fast close-quarters throw
-    } else if (ctx.role === 'sniper') {
-      targetChargeThreshold = 0.95; // Maximum power high-arc snipe
-    } else if (ctx.role === 'guardian') {
-      targetChargeThreshold = 0.65; // Short-range suppressive throw
-    } else if (ctx.role === 'vanguard' || ctx.role === 'rifleman') {
-      targetChargeThreshold = 0.72; // Balanced frontline throw
-    } else if (ctx.role === 'engineer') {
-      targetChargeThreshold = 0.45; // Quick emergency snapshot
+      targetChargeThreshold = 0.44;
     } else {
-      targetChargeThreshold = this.difficulty === 'hard' ? 0.78 : 0.85;
+      targetChargeThreshold = 0.54; // Crisp mid-range throw
     }
 
     if (bot.chargePower >= targetChargeThreshold) {
+      const isFlatShot = targetChargeThreshold <= 0.72;
+      // Final check: abort throw if an ally just stepped directly in front of us!
+      if (isFlatShot && this.hasTeammateBlockingLineOfFire(bot, bot.aimTarget, teammates)) {
+        bot.releaseCharge();
+        ctx.throwCooldown = 0.25;
+        ctx.strafeDir = -ctx.strafeDir;
+        return;
+      }
+
       const release = bot.releaseCharge();
       if (release) {
         onThrow(bot, release.targetPos.x, release.targetPos.y, release.power);
-
-        // After throwing:
-        // Rusher pushes, Sniper falls back, Guardian holds cover, Rifleman ducks, Engineer returns to repair
-        if (ctx.isKiting) {
-          ctx.state = 'RETREAT';
-        } else if (ctx.role === 'rusher' || ctx.role === 'distractor' || ctx.role === 'raider') {
-          ctx.state = 'BAIT_STRAFE';
-        } else if (ctx.role === 'rifleman') {
-          ctx.state = 'TRENCH_DUCK';
-        } else if (ctx.role === 'engineer') {
-          ctx.state = 'REPAIR_BARRIER';
-        } else if (ctx.role === 'sniper') {
-          ctx.state = 'RETREAT';
-        } else {
-          ctx.state = 'SEEK_COVER';
-        }
-
         ctx.stateTimer = 0;
-        ctx.repositionTimer = params.repositionIntervalMin + Math.random() * (params.repositionIntervalMax - params.repositionIntervalMin);
+        ctx.throwCooldown = this.difficulty === 'hard'
+          ? 0.48 + Math.random() * 0.35
+          : this.difficulty === 'normal'
+            ? 0.68 + Math.random() * 0.48
+            : 1.0 + Math.random() * 0.65;
+        ctx.strafeTimer = 1.0 + Math.random() * 1.0; // Strafe for 1-2s before next reposition
+        ctx.strafeDir = -ctx.strafeDir;
       }
     }
   }
 
   /**
-   * Utility AI Decision Engine:
-   * Evaluates scores for candidate behaviors:
-   * - BAIT_STRAFE (Distractor/Pusher)
-   * - FLANK (Flanker perimeter attack)
-   * - CROSSFIRE_SYNC (Coordinated pincer barrage)
-   * - PEEK_AND_AIM (Safe cover peek & shoot)
-   * - SEEK_COVER (Defensive shelter)
-   * - RETREAT (Kiting / backline reposition)
-   * - GET_POWERUP (Snatching powerups)
+   * Juking / Lateral Feint while moving
    */
-  private runUtilityAIDecision(
+  private evaluateJuking(
     _dt: number,
     bot: Unit,
     ctx: BotContext,
-    squadTarget: Unit | null,
-    targets: Unit[],
-    obstacles: Obstacle[],
-    powerups: PowerUp[],
     params: AIDifficultyParams,
-    windSpeed: number,
+    teammates: Unit[],
     mapW: number,
     mapH: number
   ): void {
-    const primaryTarget = squadTarget || this.selectPriorityTarget(bot, targets);
-    if (!primaryTarget) return;
+    if (params.jukeChance <= 0) return;
 
-    // 1. Power-Up Utility Evaluation
-    const powerUpUtility = this.calculatePowerUpUtility(bot, powerups, params);
-    if (powerUpUtility.powerup && powerUpUtility.score > 75) {
-      ctx.state = 'GET_POWERUP';
-      ctx.targetPowerUp = powerUpUtility.powerup;
-      ctx.stateTimer = 0;
-      bot.moveTo(powerUpUtility.powerup.x, powerUpUtility.powerup.y);
-      if (Math.random() < 0.3) bot.say('⭐ Grabbing item!', 1.1);
-      return;
-    }
-
-    // 2. Crossfire Suppression Coordination:
-    // If a teammate announced crossfire or if this bot has a great crossfire opportunity:
-    if (this.pendingCrossfire && this.pendingCrossfire.initiatorId !== bot.id) {
-      const crossfireTarget = targets.find(t => t.id === this.pendingCrossfire?.targetId && t.isAlive);
-      if (crossfireTarget && ctx.state !== 'CROSSFIRE_SYNC' && ctx.state !== 'DODGE') {
-        ctx.state = 'CROSSFIRE_SYNC';
-        ctx.stateTimer = 0;
-        if (Math.random() < 0.5) bot.say('🎯 Crossfire now!', 1.3);
-      }
-    }
-
-    // 3. Archetype-specific state pre-checks (Horde Mode)
-    if (ctx.role === 'sniper') {
-      const dist = Math.hypot(primaryTarget.x - bot.x, primaryTarget.y - bot.y);
-      if (dist < 220 && ctx.state !== 'DODGE' && ctx.state !== 'RETREAT') {
-        ctx.state = 'RETREAT';
-        ctx.stateTimer = 0;
-        if (Math.random() < 0.3) bot.say('🎯 Repositioning!', 1.0);
-      }
-    } else if (ctx.role === 'rusher') {
-      // Rushers hate hiding in cover, they constantly push forward
-      if (ctx.state === 'SEEK_COVER' && ctx.stateTimer > 0.4) {
-        ctx.state = 'BAIT_STRAFE';
-        ctx.stateTimer = 0;
-      }
-    }
-
-    // Execute state logic based on current state & role
-    switch (ctx.state) {
-      case 'GET_POWERUP': {
-        this.executeGetPowerup(bot, ctx);
-        break;
-      }
-
-      case 'BAIT_STRAFE': {
-        this.executeBaitStrafe(bot, ctx, primaryTarget, params, windSpeed, mapH);
-        break;
-      }
-
-      case 'FLANK': {
-        this.executeFlank(bot, ctx, primaryTarget, params, windSpeed, mapW, mapH);
-        break;
-      }
-
-      case 'CROSSFIRE_SYNC': {
-        this.executeCrossfireSync(bot, ctx, primaryTarget, params, windSpeed);
-        break;
-      }
-
-      case 'SEEK_COVER': {
-        this.executeSeekCover(bot, ctx, primaryTarget, obstacles, params);
-        break;
-      }
-
-      case 'PEEK_AND_AIM': {
-        this.executePeekAndAim(bot, ctx, primaryTarget, params, windSpeed);
-        break;
-      }
-
-      case 'RETREAT': {
-        this.executeRetreatKite(bot, ctx, primaryTarget, obstacles, params, windSpeed, mapW, mapH);
-        break;
-      }
-
-      default: {
-        ctx.state = 'SEEK_COVER';
-        ctx.stateTimer = 0;
-      }
-    }
-  }
-
-  // --- Execution Handlers for Utility AI States ---
-
-  /**
-   * Distractor / Pusher: BAIT_STRAFE
-   * Aggressively patrols player's sightline, strafes laterally, feints to draw fire,
-   * then quickly charges and fires or dips into cover.
-   */
-  private executeBaitStrafe(
-    bot: Unit,
-    ctx: BotContext,
-    target: Unit,
-    params: AIDifficultyParams,
-    windSpeed: number,
-    mapH: number
-  ): void {
-    const isRusher = ctx.role === 'rusher';
-
-    // Rushers close in to tight melee distance (~120-180px); distractors hold ~320-420px
-    const targetX = isRusher
-      ? (bot.team === 'enemy' ? Math.max(160, target.x + 110) : Math.min(640, target.x - 110))
-      : (bot.team === 'enemy' ? Math.max(430, bot.x - 20) : Math.min(370, bot.x + 20));
-
-    const strafeDist = isRusher ? 60 : 45;
-    const targetY = Math.max(90, Math.min(mapH - 90, bot.y + ctx.strafeDir * strafeDist));
-
-    bot.moveTo(targetX, targetY);
-
-    // Periodically reverse strafe to bait misses
-    const timerThreshold = isRusher ? 0.5 : 0.8;
-    if (ctx.stateTimer > timerThreshold) {
-      ctx.strafeDir = -ctx.strafeDir;
-      ctx.stateTimer = 0;
-
-      // Opportunity to launch a quick offensive throw while strafing
-      const throwChance = isRusher ? 0.85 : 0.65;
-      if (Math.random() < throwChance && bot.state !== UnitState.Charging) {
-        const aimPos = this.calculateAimPoint(bot, target, params, windSpeed);
-        bot.startCharge(aimPos);
-      }
-    }
-
-    // Role-specific bark
-    if (Math.random() < 0.08 && !bot.speechText) {
-      const barks = isRusher
-        ? ['⚡ CHARGE!', '🔥 Brawler attack!', 'Surround them!']
-        : ['⚡ Try and hit me!', 'Over here!', 'Look at me!'];
-      bot.say(barks[Math.floor(Math.random() * barks.length)], 1.2);
-    }
-  }
-
-  /**
-   * Flanker: FLANK
-   * Navigates wide top or bottom perimeter angles to attack player behind front cover
-   */
-  private executeFlank(
-    bot: Unit,
-    ctx: BotContext,
-    target: Unit,
-    params: AIDifficultyParams,
-    windSpeed: number,
-    _mapW: number,
-    mapH: number
-  ): void {
-    const laneY = ctx.flankSide === 'top' ? 85 + Math.random() * 60 : mapH - 120 + Math.random() * 50;
-    const laneX = bot.team === 'enemy'
-      ? Math.max(380, target.x + 120)
-      : Math.min(420, target.x - 120);
-
-    bot.moveTo(laneX, laneY);
-
-    const distToFlankPos = Math.hypot(bot.x - laneX, bot.y - laneY);
-    if (distToFlankPos < 35 || ctx.stateTimer > 2.0) {
-      // Flank position achieved! Fire from unshielded angle
-      if (bot.state !== UnitState.Charging) {
-        const aimPos = this.calculateAimPoint(bot, target, params, windSpeed);
-        bot.startCharge(aimPos);
-
-        // Announce crossfire opportunity to squad
-        this.pendingCrossfire = {
-          targetId: target.id,
-          initiatorId: bot.id,
-          timeRemaining: 1.4
-        };
-
-        if (Math.random() < 0.45) bot.say('🗡️ Flank angle open!', 1.3);
-      }
-    }
-  }
-
-  /**
-   * Suppression & Crossfire Synchronization:
-   * Coordinates throw timing with a teammate to launch simultaneous snowballs
-   */
-  private executeCrossfireSync(
-    bot: Unit,
-    ctx: BotContext,
-    target: Unit,
-    params: AIDifficultyParams,
-    windSpeed: number
-  ): void {
-    if (bot.state !== UnitState.Charging) {
-      const aimPos = this.calculateAimPoint(bot, target, params, windSpeed);
-      bot.startCharge(aimPos);
-    }
-
-    if (ctx.stateTimer > 1.8) {
-      ctx.state = 'SEEK_COVER';
-      ctx.stateTimer = 0;
-    }
-  }
-
-  /**
-   * SEEK_COVER: Finds nearest safe obstacle relative to primary target
-   */
-  private executeSeekCover(
-    bot: Unit,
-    ctx: BotContext,
-    target: Unit,
-    obstacles: Obstacle[],
-    _params: AIDifficultyParams
-  ): void {
-    const cover = this.findBestCover(bot, target, obstacles);
-    if (cover) {
-      ctx.assignedCover = cover;
-      const coverPos = this.getCoverPosition(cover, target, bot.team);
-      bot.moveTo(coverPos.x, coverPos.y);
-
-      const dist = Math.hypot(bot.x - coverPos.x, bot.y - coverPos.y);
-      if (dist < 18 || ctx.stateTimer > 1.8) {
-        // Transition to role appropriate follow-up
-        if (ctx.role === 'rusher') {
-          ctx.state = 'BAIT_STRAFE';
-        } else if (ctx.role === 'vanguard') {
-          ctx.state = Math.random() < 0.6 ? 'PEEK_AND_AIM' : 'BAIT_STRAFE';
-        } else if (ctx.role === 'distractor') {
-          ctx.state = Math.random() < 0.5 ? 'BAIT_STRAFE' : 'PEEK_AND_AIM';
-        } else if (ctx.role === 'flanker') {
-          ctx.state = Math.random() < 0.6 ? 'FLANK' : 'PEEK_AND_AIM';
-        } else {
-          ctx.state = 'PEEK_AND_AIM'; // Guardian, Sniper, Artillery stay in cover
+    if (ctx.jukeTimer <= 0) {
+      ctx.jukeTimer = 1.0 + Math.random() * 1.2;
+      if (Math.random() < params.jukeChance) {
+        ctx.strafeDir = -ctx.strafeDir;
+        if (bot.state === UnitState.Moving) {
+          this.moveBotWithSeparation(bot, bot.targetX, bot.y + ctx.strafeDir * 30, teammates, mapW, mapH);
         }
-        ctx.stateTimer = 0;
       }
-    } else {
-      ctx.state = (ctx.role === 'flanker' || ctx.role === 'rusher') ? 'FLANK' : 'PEEK_AND_AIM';
-      ctx.stateTimer = 0;
     }
   }
 
-  /**
-   * PEEK_AND_AIM:
-   * Support/Artillery or tactical bots peek out from behind obstacle, charge, and fire
-   */
-  private executePeekAndAim(
-    bot: Unit,
-    ctx: BotContext,
-    target: Unit,
-    params: AIDifficultyParams,
-    windSpeed: number
-  ): void {
-    // Micro-peek outward
-    if (ctx.stateTimer < 0.22 && bot.state === UnitState.Idle) {
-      const peekOffset = ctx.flankSide === 'top' ? -20 : 20;
-      bot.moveTo(bot.x, bot.y + peekOffset);
-    } else if (ctx.stateTimer >= 0.32 && bot.state !== UnitState.Charging) {
-      const aimPos = this.calculateAimPoint(bot, target, params, windSpeed);
-      bot.startCharge(aimPos);
-
-      // Support / Artillery / Archetype callouts
-      if (ctx.role === 'artillery' && Math.random() < 0.35 && !bot.speechText) {
-        bot.say('🎯 Long-range barrage!', 1.2);
-      } else if (ctx.role === 'sniper' && Math.random() < 0.4 && !bot.speechText) {
-        bot.say('🎯 Target locked!', 1.2);
-      } else if (ctx.role === 'guardian' && Math.random() < 0.4 && !bot.speechText) {
-        bot.say('🛡️ Suppressing!', 1.2);
-      } else if (ctx.role === 'vanguard' && Math.random() < 0.4 && !bot.speechText) {
-        bot.say('⚔️ Hold the line!', 1.2);
-      }
-    }
-
-    if (ctx.stateTimer > 2.5) {
-      ctx.state = 'SEEK_COVER';
-      ctx.stateTimer = 0;
-    }
+  private isInFieldOfView(bot: Unit, targetX: number, targetY: number, fovDeg: number): boolean {
+    const dx = targetX - bot.x;
+    const dy = targetY - bot.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.001) return true;
+    const facingX = bot.facing >= 0 ? 1 : -1;
+    const dot = (dx / dist) * facingX;
+    return dot >= Math.cos(((fovDeg / 2) * Math.PI) / 180);
   }
 
   /**
-   * Panic / Defensive Kiting (<30% HP / hp <= 1):
-   * Sprints to backline impenetrable cover (pine trees, boulders, stone walls),
-   * kites away from approaching enemies, and uses quick defensive snapshot throws.
+   * Humanized Reactive Dodge (120ms-260ms reaction delay + FOV check + separation-aware evasion)
    */
-  private executeRetreatKite(
+  private evaluateDodge(
+    dt: number,
     bot: Unit,
     ctx: BotContext,
-    target: Unit,
-    obstacles: Obstacle[],
+    snowballs: Snowball[],
     params: AIDifficultyParams,
-    windSpeed: number,
+    teammates: Unit[],
     mapW: number,
     mapH: number
   ): void {
-    // 1. Backline target zone
-    const backX = bot.team === 'enemy' ? mapW - 100 - Math.random() * 50 : 90 + Math.random() * 50;
-    const backY = Math.max(90, Math.min(mapH - 90, bot.y + ctx.strafeDir * 35));
-
-    // Find impenetrable backline cover (Trees, Boulders, durable walls)
-    const durableCover = obstacles.filter(o => !o.destroyed && (o instanceof PineTree || o instanceof Boulder || o instanceof StoneWall));
-    const nearestDurable = this.findBestCover(bot, target, durableCover);
-
-    if (nearestDurable) {
-      const coverPos = this.getCoverPosition(nearestDurable, target, bot.team);
-      bot.moveTo(coverPos.x, coverPos.y);
-    } else {
-      bot.moveTo(backX, backY);
-    }
-
-    // Defensive Snapshot Throw: If target is pressing forward, fire quick jab
-    const distToTarget = Math.hypot(target.x - bot.x, target.y - bot.y);
-    if (distToTarget < 260 && bot.state !== UnitState.Charging && ctx.stateTimer > 0.4) {
-      const aimPos = this.calculateAimPoint(bot, target, params, windSpeed);
-      bot.startCharge(aimPos); // handleChargingState will release at 0.38 charge!
-    }
-
-    if (ctx.stateTimer > 2.0 && bot.state !== UnitState.Charging) {
-      ctx.state = 'SEEK_COVER';
-      ctx.stateTimer = 0;
-    }
-  }
-
-  /**
-   * Power-up pickup execution
-   */
-  private executeGetPowerup(bot: Unit, ctx: BotContext): void {
-    if (!ctx.targetPowerUp || ctx.targetPowerUp.collected || ctx.stateTimer > 3.2) {
-      ctx.targetPowerUp = null;
-      ctx.state = 'SEEK_COVER';
-      ctx.stateTimer = 0;
+    if (ctx.pendingDodge) {
+      ctx.pendingDodge.delay -= dt;
+      if (ctx.pendingDodge.delay <= 0) {
+        const perp = ctx.pendingDodge.perpVec;
+        const dodgeDist = this.difficulty === 'hard' ? 56 : 42;
+        this.moveBotWithSeparation(bot, bot.x + perp.x * dodgeDist, bot.y + perp.y * dodgeDist, teammates, mapW, mapH);
+        ctx.state = 'DODGE';
+        ctx.stateTimer = 0;
+        ctx.pendingDodge = null;
+      }
       return;
     }
 
-    bot.moveTo(ctx.targetPowerUp.x, ctx.targetPowerUp.y);
-    const d = Math.hypot(bot.x - ctx.targetPowerUp.x, bot.y - ctx.targetPowerUp.y);
-    if (d < 18 || ctx.targetPowerUp.collected) {
-      ctx.targetPowerUp = null;
-      ctx.state = ctx.role === 'distractor' ? 'BAIT_STRAFE' : 'PEEK_AND_AIM';
-      ctx.stateTimer = 0;
+    if (params.dodgeChance <= 0) return;
+
+    for (const sb of snowballs) {
+      if (sb.dead || sb.ownerTeam === bot.team) continue;
+
+      const distToLanding = Math.hypot(sb.ex - bot.x, sb.ey - bot.y);
+      if (distToLanding < 50) {
+        const canSee = this.isInFieldOfView(bot, sb.cx, sb.groundY, params.fovDegrees);
+        const distToBall = Math.hypot(sb.cx - bot.x, sb.groundY - bot.y);
+        if (!canSee && distToBall > 52) continue;
+
+        if (Math.random() < params.dodgeChance) {
+          const dx = sb.ex - sb.sx;
+          const dy = sb.ey - sb.sy;
+          const len = Math.hypot(dx, dy) + 0.001;
+          const side = ctx.strafeDir;
+          const perpVec = { x: (-dy / len) * side, y: (dx / len) * side };
+          let reactionDelay = params.dodgeDelayMin + Math.random() * (params.dodgeDelayMax - params.dodgeDelayMin);
+          if (!canSee) reactionDelay += 0.12;
+          ctx.pendingDodge = { delay: reactionDelay, perpVec };
+          break;
+        }
+      }
     }
   }
 
   /**
-   * Evaluates available power-ups and returns a utility score
+   * Threat Anticipation when an enemy aims directly at this bot
    */
+  private evaluateAnticipation(
+    bot: Unit,
+    ctx: BotContext,
+    targets: Unit[],
+    params: AIDifficultyParams,
+    teammates: Unit[],
+    mapW: number,
+    mapH: number
+  ): void {
+    if (params.anticipationChance <= 0 || ctx.pendingDodge) return;
+
+    for (const enemy of targets) {
+      if (enemy.state === UnitState.Charging && enemy.aimTarget) {
+        if (!this.isInFieldOfView(bot, enemy.x, enemy.y, params.fovDegrees)) continue;
+        if (Math.hypot(enemy.aimTarget.x - bot.x, enemy.aimTarget.y - bot.y) < 48) {
+          if (Math.random() < params.anticipationChance) {
+            const dirX = bot.x - enemy.x;
+            const dirY = bot.y - enemy.y;
+            const len = Math.hypot(dirX, dirY) + 0.001;
+            const shiftX = (-dirY / len) * 48 * ctx.strafeDir;
+            const shiftY = (dirX / len) * 48 * ctx.strafeDir;
+            this.moveBotWithSeparation(bot, bot.x + shiftX, bot.y + shiftY, teammates, mapW, mapH);
+            ctx.state = 'DODGE';
+            ctx.stateTimer = 0;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   private calculatePowerUpUtility(
     bot: Unit,
     powerups: PowerUp[],
@@ -1040,25 +1180,15 @@ export class TacticalBotAI {
       return { powerup: null, score: 0 };
     }
 
-    const available = powerups.filter(p => !p.collected);
-    if (available.length === 0) return { powerup: null, score: 0 };
-
     let bestPU: PowerUp | null = null;
     let highestScore = -Infinity;
 
-    for (const pu of available) {
+    for (const pu of powerups) {
+      if (pu.collected) continue;
       const dist = Math.hypot(pu.x - bot.x, pu.y - bot.y);
-      let score = (350 - dist) * params.powerupDesire;
-
-      // Low-HP bots prioritize snow shield heavily
-      if (bot.hp <= bot.maxHp * 0.35 && pu.type === 'snow_shield') {
-        score += 80;
-      }
-      // Artillery bots love mega snowballs
-      if (bot.role === 'artillery' && pu.type === 'mega_snowball') {
-        score += 60;
-      }
-
+      let score = (360 - dist) * params.powerupDesire;
+      if (bot.hp <= bot.maxHp * 0.45 && pu.type === 'snow_shield') score += 85;
+      if (bot.role === 'artillery' && pu.type === 'mega_snowball') score += 60;
       if (score > highestScore) {
         highestScore = score;
         bestPU = pu;
@@ -1068,12 +1198,20 @@ export class TacticalBotAI {
     return { powerup: bestPU, score: highestScore };
   }
 
-  /**
-   * Target Prioritization:
-   * 1. Low HP enemies (finish off weakened foes)
-   * 2. Charging enemies (interrupt attacks)
-   * 3. Stunned targets (capitalize on vulnerability)
-   */
+  private findNearestTarget(bot: Unit, targets: Unit[]): Unit | null {
+    let closest: Unit | null = null;
+    let minDist = Infinity;
+    for (const t of targets) {
+      if (!t.isAlive) continue;
+      const d = Math.hypot(t.x - bot.x, t.y - bot.y);
+      if (d < minDist) {
+        minDist = d;
+        closest = t;
+      }
+    }
+    return closest;
+  }
+
   public selectPriorityTarget(bot: Unit, targets: Unit[]): Unit | null {
     if (targets.length === 0) return null;
 
@@ -1082,27 +1220,14 @@ export class TacticalBotAI {
 
     for (const t of targets) {
       if (!t.isAlive) continue;
-
       const dist = Math.hypot(t.x - bot.x, t.y - bot.y);
-      let score = 1000 / (dist + 15);
+      let score = 1200 / (dist + 30);
 
-      // Low HP priority (+90 per missing HP)
-      score += (t.maxHp - t.hp) * 90;
-
-      // Charging enemy interrupt priority (+130)
-      if (t.state === UnitState.Charging) {
-        score += 130;
-      }
-
-      // Stunned enemy priority (+75)
-      if (t.state === UnitState.Stunned) {
-        score += 75;
-      }
-
-      // Shield penalty (-30)
-      if (t.shieldHp > 0) {
-        score -= 30;
-      }
+      // Prefer finishing wounded enemies (scaled for 100 HP units)
+      score += ((t.maxHp - t.hp) / Math.max(1, t.maxHp)) * 45;
+      if (t.state === UnitState.Charging) score += 28;
+      if (t.state === UnitState.Stunned) score += 35;
+      if (t.shieldHp > 0 || t.isShielding) score -= 18;
 
       if (score > highestScore) {
         highestScore = score;
@@ -1114,152 +1239,99 @@ export class TacticalBotAI {
   }
 
   /**
-   * Squad Target Focus: chooses a shared primary target for the whole squad
+   * Finds nearby unclaimed cover (obstacles, player snow walls, or snowdrifts) in mid-range combat
    */
-  private selectSquadFocusTarget(bots: Unit[], targets: Unit[]): Unit | null {
-    if (targets.length === 0) return null;
-
-    // Prioritize enemy engineers actively repairing defensive barriers
-    const repairingEngineer = targets.find(t => t.role === 'engineer' && (t as any).isRepairing);
-    if (repairingEngineer && Math.random() < 0.75) return repairingEngineer;
-
-    const stunnedTarget = targets.find(t => t.state === UnitState.Stunned);
-    if (stunnedTarget) return stunnedTarget;
-
-    const lowHpTarget = targets.find(t => t.hp === 1);
-    if (lowHpTarget) return lowHpTarget;
-
-    let avgX = 0, avgY = 0;
-    bots.forEach(b => { avgX += b.x; avgY += b.y; });
-    avgX /= (bots.length || 1);
-    avgY /= (bots.length || 1);
-
-    let closest: Unit = targets[0];
-    let minDist = Infinity;
-    for (const t of targets) {
-      const d = Math.hypot(t.x - avgX, t.y - avgY);
-      if (d < minDist) {
-        minDist = d;
-        closest = t;
-      }
-    }
-    return closest;
-  }
-
-  /**
-   * Vector-Based Predictive Aiming:
-   * Calculates future coordinates based on current movement vector, speed,
-   * parabolic snowball flight time, and aerodynamic wind drift.
-   */
-  private calculateAimPoint(
+  private findBestMidrangeCover(
     bot: Unit,
-    target: Unit,
-    params: AIDifficultyParams,
-    windSpeed: number = 0
-  ): Vector2D {
-    let aimX = target.x;
-    let aimY = target.y;
-
-    const dist = Math.hypot(target.x - bot.x, target.y - bot.y);
-    const speedMult = 1.35;
-    const flightTime = Math.max(0.42, (0.38 + (dist / 800) * 0.45) / speedMult);
-
-    // Predictive Aiming: Leads target movement vector
-    if (params.predictiveAim && target.state === UnitState.Moving) {
-      const moveDx = target.targetX - target.x;
-      const moveDy = target.targetY - target.y;
-      const moveDist = Math.hypot(moveDx, moveDy);
-
-      if (moveDist > 2) {
-        const nx = moveDx / moveDist;
-        const ny = moveDy / moveDist;
-        const targetSpeed = target.speed || 140;
-
-        // Lead multiplier (Hard leads accurately, Normal leads moderately)
-        const leadRatio = this.difficulty === 'hard' ? 0.95 : 0.65;
-        aimX += nx * targetSpeed * flightTime * leadRatio;
-        aimY += ny * targetSpeed * flightTime * leadRatio;
-      }
-    }
-
-    // Aerodynamic Wind Drift Compensation
-    if (windSpeed !== 0 && this.difficulty !== 'easy') {
-      const compFactor = this.difficulty === 'hard' ? 0.95 : 0.65;
-      const windDrift = windSpeed * flightTime * 0.65;
-      aimX -= windDrift * compFactor;
-    }
-
-    // Apply error spread in degrees
-    const spreadRad = (params.aimSpreadDeg * Math.PI) / 180;
-    const errorAngle = (Math.random() - 0.5) * 2 * spreadRad;
-    const finalDist = Math.hypot(aimX - bot.x, aimY - bot.y);
-
-    const baseAngle = Math.atan2(aimY - bot.y, aimX - bot.x);
-    const finalAngle = baseAngle + errorAngle;
-
-    return {
-      x: bot.x + Math.cos(finalAngle) * finalDist,
-      y: bot.y + Math.sin(finalAngle) * finalDist
-    };
-  }
-
-  /**
-   * Finds best cover obstacle relative to enemy threat, supporting Snowbanks, Walls, Boulders, Trees
-   */
-  private findBestCover(bot: Unit, _threat: Unit, obstacles: Obstacle[]): Obstacle | null {
-    let bestCover: Obstacle | null = null;
-    let bestDist = Infinity;
+    threat: Unit,
+    obstacles: Obstacle[],
+    playerWalls: PlayerSnowWall[],
+    snowDrifts: SnowDriftZone[],
+    claimedCoverCenters: Vector2D[],
+    _mapW: number
+  ): CoverCandidate | null {
+    const candidates: CoverCandidate[] = [];
 
     for (const obs of obstacles) {
       if (obs.destroyed) continue;
-
-      let ox = 0, oy = 0;
       if (obs instanceof PineTree) {
-        ox = obs.x;
-        oy = obs.y;
+        candidates.push({ x: obs.x, y: obs.y, offset: obs.radius + 20, obstacle: obs });
       } else if (obs instanceof Snowbank || obs instanceof StoneWall || obs instanceof Boulder) {
-        ox = obs.x + obs.width / 2;
-        oy = obs.y + obs.height / 2;
-      }
-
-      const dist = Math.hypot(ox - bot.x, oy - bot.y);
-      if (dist < bestDist && dist > 15) {
-        bestDist = dist;
-        bestCover = obs;
+        candidates.push({
+          x: obs.x + obs.width / 2,
+          y: obs.y + obs.height / 2,
+          offset: Math.max(obs.width, obs.height) / 2 + 18,
+          obstacle: obs
+        });
       }
     }
 
-    return bestCover;
+    for (const w of playerWalls) {
+      if (w.destroyed) continue;
+      candidates.push({
+        x: w.x + w.width / 2,
+        y: w.y + w.height / 2,
+        offset: Math.max(w.width, w.height) / 2 + 18,
+        obstacle: null
+      });
+    }
+
+    for (const d of snowDrifts) {
+      candidates.push({ x: d.x, y: d.y, offset: d.rx * 0.72, obstacle: null });
+    }
+
+    let best: CoverCandidate | null = null;
+    let bestScore = -Infinity;
+
+    for (const c of candidates) {
+      // Skip cover already claimed by a teammate this tick to prevent clumping!
+      const alreadyClaimed = claimedCoverCenters.some(cl => Math.hypot(cl.x - c.x, cl.y - c.y) < 55);
+      if (alreadyClaimed) continue;
+
+      const distToBot = Math.hypot(c.x - bot.x, c.y - bot.y);
+      const distToThreat = Math.hypot(c.x - threat.x, c.y - threat.y);
+      if (distToBot > 290 || distToThreat < 140 || distToThreat > 430) continue;
+
+      const score = 320 - distToBot - Math.abs(distToThreat - 260) * 0.55;
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+
+    return best;
+  }
+
+  private findBestObstacle(bot: Unit, obstacles: Obstacle[]): CoverCandidate | null {
+    let best: CoverCandidate | null = null;
+    let bestDist = Infinity;
+    for (const obs of obstacles) {
+      if (obs.destroyed) continue;
+      let ox = 0, oy = 0, offset = 32;
+      if (obs instanceof PineTree) {
+        ox = obs.x; oy = obs.y; offset = obs.radius + 20;
+      } else if (obs instanceof Snowbank || obs instanceof StoneWall || obs instanceof Boulder) {
+        ox = obs.x + obs.width / 2; oy = obs.y + obs.height / 2; offset = obs.width / 2 + 18;
+      }
+      const d = Math.hypot(ox - bot.x, oy - bot.y);
+      if (d < bestDist && d > 16) {
+        bestDist = d;
+        best = { x: ox, y: oy, offset, obstacle: obs };
+      }
+    }
+    return best;
   }
 
   /**
-   * Calculates safe position directly behind cover relative to threat
+   * Computes a safe spot behind cover relative to threat with a dynamic angular offset
    */
-  private getCoverPosition(cover: Obstacle, threat: Unit, botTeam: 'player' | 'enemy'): Vector2D {
-    let cx = 0, cy = 0, offset = 32;
-
-    if (cover instanceof PineTree) {
-      cx = cover.x;
-      cy = cover.y;
-      offset = cover.radius + 18;
-    } else if (cover instanceof Snowbank || cover instanceof StoneWall || cover instanceof Boulder) {
-      cx = cover.x + cover.width / 2;
-      cy = cover.y + cover.height / 2;
-      offset = cover.width / 2 + 18;
-    }
-
-    // Position behind cover relative to threat direction
-    const dx = cx - threat.x;
-    const dy = cy - threat.y;
-    const len = Math.hypot(dx, dy) + 0.001;
-
-    let posX = cx + (dx / len) * offset;
-    let posY = cy + (dy / len) * offset;
-
-    // Constrain team boundaries
-    if (botTeam === 'enemy' && posX < 420) posX = 440;
-    if (botTeam === 'player' && posX > 380) posX = 360;
-
-    return { x: posX, y: posY };
+  private computeCoverSpot(cover: CoverCandidate, threat: Unit, orbitAngle: number): Vector2D {
+    const dx = cover.x - threat.x;
+    const dy = cover.y - threat.y;
+    const baseAngle = Math.atan2(dy, dx) + orbitAngle * 0.25;
+    return {
+      x: cover.x + Math.cos(baseAngle) * cover.offset,
+      y: cover.y + Math.sin(baseAngle) * cover.offset
+    };
   }
 }

@@ -1704,8 +1704,8 @@ export class Game {
 
     if (livingRed.length === 0 || livingGreen.length === 0) return;
 
-    // 1. Build O(N) spatial hash grid (cellSize = 44px) for fast local separation
-    const cellSize = 44;
+    // 1. Build O(N) spatial hash grid (cellSize = 52px) for fast local separation (< 50px)
+    const cellSize = 52;
     const grid = new Map<number, Unit[]>();
     for (const u of allLiving) {
       const cx = Math.floor(u.x / cellSize);
@@ -1812,11 +1812,11 @@ export class Game {
             const sx = bot.x - other.x;
             const sy = bot.y - other.y;
             const dSq = sx * sx + sy * sy;
-            if (dSq > 0.1 && dSq < 960) { // ~31px separation radius
+            if (dSq > 0.1 && dSq < 2500) { // < 50px inverse-distance separation force
               const d = Math.sqrt(dSq);
-              const push = (31 - d) / 31;
-              sepX += (sx / d) * push * 1.45;
-              sepY += (sy / d) * push * 1.45;
+              const push = (50 - d) / Math.max(d, 10);
+              sepX += (sx / d) * push * 0.95;
+              sepY += (sy / d) * push * 0.95;
             }
           }
         }
@@ -2788,7 +2788,10 @@ export class Game {
           },
           (medic) => {
             this.triggerIcePatch(medic, medic.x - 60, medic.y);
-          }
+          },
+          this.campfires,
+          this.playerWalls,
+          this.snowDrifts
         );
 
         // B) Friendly Bots (including friendly Medic)
@@ -2815,7 +2818,10 @@ export class Game {
             },
             (medic) => {
               this.triggerIcePatch(medic, medic.x + 60, medic.y);
-            }
+            },
+            this.campfires,
+            this.playerWalls,
+            this.snowDrifts
           );
         }
       }
