@@ -1,7 +1,7 @@
 // === HIGH-FIDELITY ASSET & VISUAL EFFECTS MANAGER ===
 // Renders rich winter characters, obstacles, particles, abilities, speech bubbles, and maps
 
-import { UnitState, AIDifficulty, PowerUpType, AIRole, SnowDriftZone, DroppedBootItem, SnowCatapultData, ThermosSyncData, CampfireData, PlayerSnowWall, SlipperyIcePatch, IceBoulderData } from '../types';
+import { UnitState, AIDifficulty, PowerUpType, AIRole, SnowDriftZone, DroppedBootItem, SnowCatapultData, ThermosSyncData, CampfireData, PlayerSnowWall, MovableSledShield, SlipperyIcePatch, IceBoulderData } from '../types';
 import { Particle } from '../types';
 
 export interface UnitRenderData {
@@ -47,6 +47,8 @@ export interface UnitRenderData {
   hasEarmuffBuff?: boolean;
   legInjuryTimer?: number;
   armInjuryTimer?: number;
+  faceWashTimer?: number;
+  frostBlindTimer?: number;
 }
 
 export interface CorpseRenderData {
@@ -1373,6 +1375,31 @@ export class AssetManager {
       this.drawStunStars(ctx, u.stunTimer);
     }
 
+    // 9b. Snow Face-Wash 1.0s Takedown Scrub Animation & 2.0s Frost Blindness Eyes!
+    if ((u.faceWashTimer ?? 0) > 0 && !isKnockedOut) {
+      const spin = Date.now() * 0.018;
+      ctx.save();
+      ctx.translate(0, -14);
+      for (let k = 0; k < 5; k++) {
+        const a = spin + (k * Math.PI * 2) / 5;
+        ctx.fillStyle = k % 2 === 0 ? 'rgba(255, 255, 255, 0.94)' : 'rgba(186, 236, 255, 0.9)';
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 11, Math.sin(a) * 7, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if ((u.frostBlindTimer ?? 0) > 0 && !isKnockedOut) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(186, 236, 255, 0.85)';
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-8, -21, 16, 6.5, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 10. Auto-fading HP Bar on Hit (or always shown when wounded/crawling)
     const hpFade = u.hpBarTimer ?? 0;
     if (!isKnockedOut && (hpFade > 0 || isCrawling || (isSelected && u.hp < u.maxHp))) {
@@ -2658,6 +2685,9 @@ export class AssetManager {
       destroyed: boolean;
       isOverheated: boolean;
       overheatTimer: number;
+      heat?: number;
+      maxHeat?: number;
+      isGatlingTurret?: boolean;
       muzzleFlashTimer: number;
       mannedBy: any;
     },
@@ -2769,7 +2799,7 @@ export class AssetManager {
     }
     ctx.restore();
 
-    // 5. Overheat Steam Puffs
+    // 5. Overheat Steam Puffs & Snow-Gatling Heat Meter
     if (nest.isOverheated) {
       ctx.save();
       ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
@@ -2778,6 +2808,22 @@ export class AssetManager {
       ctx.arc(4, -19, 6.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+    }
+
+    if ((nest.heat ?? 0) > 1 || nest.isGatlingTurret) {
+      const heatRatio = Math.max(0, Math.min(1, (nest.heat ?? 0) / (nest.maxHeat || 100)));
+      const hW = 34;
+      const hH = 5;
+      ctx.fillStyle = 'rgba(15, 28, 48, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(-hW / 2 - 1, -37, hW + 2, hH + 2, 2.5);
+      ctx.fill();
+      if (heatRatio > 0.01) {
+        ctx.fillStyle = nest.isOverheated || heatRatio > 0.78 ? '#ef4444' : heatRatio > 0.45 ? '#f59e0b' : '#38bdf8';
+        ctx.beginPath();
+        ctx.roundRect(-hW / 2, -36, hW * heatRatio, hH, 2);
+        ctx.fill();
+      }
     }
 
     // 6. Auto-show Health Bar only when damaged
@@ -3970,6 +4016,80 @@ export class AssetManager {
       ctx.moveTo(x, height); ctx.lineTo(x - 12, height - 26);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /**
+   * Movable Assault Sled-Shield (Mobile wooden sled + reinforced snow armor pushed forward by attackers!)
+   */
+  public drawMovableSledShield(ctx: CanvasRenderingContext2D, s: MovableSledShield): void {
+    if (s.destroyed) return;
+    ctx.save();
+    ctx.translate(s.x, s.y);
+
+    const isRed = s.team === 'player';
+
+    // Ground sled shadow
+    ctx.fillStyle = 'rgba(72, 114, 152, 0.34)';
+    ctx.beginPath();
+    ctx.roundRect(-4, 6, s.width + 10, s.height - 4, 8);
+    ctx.fill();
+
+    // Wooden sled runners protruding front & back
+    ctx.strokeStyle = '#6b3a1a';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-8, 12); ctx.lineTo(s.width + 8, 12);
+    ctx.moveTo(-8, s.height - 12); ctx.lineTo(s.width + 8, s.height - 12);
+    ctx.stroke();
+
+    // Curved metal sled tips
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(s.width + 8, 9, 3.5, 0, Math.PI * 0.6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(s.width + 8, s.height - 15, 3.5, 0, Math.PI * 0.6);
+    ctx.stroke();
+
+    // Reinforced snow-armored upright shield slab
+    const grad = ctx.createLinearGradient(0, 0, s.width, 0);
+    grad.addColorStop(0, '#c8e4f7');
+    grad.addColorStop(0.5, '#f4fbff');
+    grad.addColorStop(1, '#d9eefc');
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = isRed ? '#2563eb' : '#059669';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, s.width, s.height, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Wooden cross-straps + push chevron
+    ctx.fillStyle = '#854d0e';
+    ctx.fillRect(3, 18, s.width - 6, 4);
+    ctx.fillRect(3, s.height - 22, s.width - 6, 4);
+
+    ctx.fillStyle = isRed ? '#0284c7' : '#10b981';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isRed ? '▶' : '◀', s.width / 2, s.height / 2);
+
+    // HP bar above movable sled-shield
+    const ratio = Math.max(0, s.hp / s.maxHp);
+    const barW = 36;
+    ctx.fillStyle = 'rgba(15, 32, 54, 0.72)';
+    ctx.beginPath();
+    ctx.roundRect(s.width / 2 - barW / 2 - 1, -13, barW + 2, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = ratio > 0.5 ? '#38bdf8' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
+    ctx.beginPath();
+    ctx.roundRect(s.width / 2 - barW / 2, -12, barW * ratio, 4, 2);
+    ctx.fill();
+
     ctx.restore();
   }
 }

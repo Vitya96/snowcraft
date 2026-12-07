@@ -1039,8 +1039,8 @@ export class TacticalBotAI {
     isHighArc: boolean = false
   ): Vector2D {
     const dist = Math.hypot(target.x - bot.x, target.y - bot.y);
-    const snowballSpeed = isHighArc ? 680 : 430;
-    const travelTime = Math.max(0.24, Math.min(1.5, dist / snowballSpeed));
+    const snowballSpeed = isHighArc ? 920 : 810; // Matches 13.5 px/frame @ 60fps!
+    const travelTime = Math.max(0.14, Math.min(1.2, dist / snowballSpeed));
 
     let aimX = target.x;
     let aimY = target.y;
@@ -1073,8 +1073,9 @@ export class TacticalBotAI {
       aimX -= windSpeed * travelTime * 0.64 * compFactor;
     }
 
-    // Balanced Gaussian Inaccuracy Offset (±15-25px typical radius so bots remain beatable!)
-    const sigmaPx = this.difficulty === 'hard' ? 14 : this.difficulty === 'normal' ? 19 : 26;
+    // Balanced Gaussian Inaccuracy Offset (±15-25px typical radius; blinded bots scatter wildly!)
+    const blindPenalty = bot.frostBlindTimer > 0 ? 115 : 0;
+    const sigmaPx = (this.difficulty === 'hard' ? 14 : this.difficulty === 'normal' ? 19 : 26) + blindPenalty;
     const offsetX = this.gaussianRandom() * sigmaPx;
     const offsetY = this.gaussianRandom() * sigmaPx;
 

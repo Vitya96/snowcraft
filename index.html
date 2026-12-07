@@ -200,8 +200,10 @@
           </select>
 
           <select id="modeSelect" class="ui-select" title="Режим гри">
-            <option value="solo" selected>❄️ Класика (Траншеї + Медик)</option>
-            <option value="duel">⚔️ 1 vs 1 Duel (P2P)</option>
+            <option value="solo" selected>❄️ Класичний бій (Skirmish)</option>
+            <option value="fortress_defense">🏰 Оборона фортеці (Defense)</option>
+            <option value="assault">⚔️ Штурм (Assault)</option>
+            <option value="duel">🤝 1 vs 1 Duel (P2P)</option>
             <option value="team">👥 Team with Bots (P2P)</option>
             <option value="horde">🌊 Endless Horde</option>
             <option value="defense_line">💣 Defense Line (10v10)</option>
@@ -310,7 +312,8 @@
         <span class="ab-pill" title="Клавіша C: побудувати снігову стіну 45 HP (1.5с, макс 2/команду)"><kbd>C</kbd> <b id="abWall">🧱 0/2</b></span>
         <span class="ab-pill" title="Клавіша X: розлити слизький лід — вороги ковзають і б'ються об укриття (1с оглушення)"><kbd>X</kbd> <b id="abIce">🧊 Лід</b></span>
         <span class="ab-pill" title="Клавіша Q: крижана брила котиться прямо і збиває всіх ворогів (КД 12с)"><kbd>Q</kbd> <b id="abBoulder">🎳 Брила</b></span>
-        <span class="ab-pill" title="Клавіша F або клік по пораненому союзнику: гарячий термос (+35 HP + щит навушники)"><kbd>F</kbd> <b id="abThermos">☕ Термос</b></span>
+        <span class="ab-pill" title="Клавіша F: поштовх/умивання снігом у ближньому бою (<25px) АБО гарячий термос союзнику (+35 HP)"><kbd>F</kbd> <b id="abThermos">💥 Поштовх / ☕</b></span>
+        <span class="ab-pill hint-ab" title="Клавіша G або клік по турелі в «Обороні фортеці»: сніговий кулемет (10/с, утримуй ЛКМ)"><kbd>G</kbd> <b>🔫 Кулемет</b></span>
         <span class="ab-pill hint-ab" title="Швидкий 3-кратний клік ЛКМ випускає 3 сніжки-сльоту віялом"><kbd>3×ЛКМ</kbd> <b>💦 Віяло</b></span>
         <span class="ab-pill hint-ab" title="Пауза у грі проти ботів (Esc або P)"><kbd>Esc/P</kbd> <b>⏸ Пауза</b></span>
       </div>
@@ -493,6 +496,16 @@
             <strong>Space / Shift (утримувати):</strong> щит із санчат/льоду поглинає до 2 влучань (-50% швидк., КД 10с).<br />
             <strong>C:</strong> збудувати снігову стіну (45 HP, 1.5с, макс. 2 на команду); <strong>X:</strong> слизька льодова калюжа (вороги ковзають і отримують 1с оглушення при зіткненні); <strong>Esc / P:</strong> пауза проти ботів.<br />
             <strong>🔥 Базові багаття:</strong> постійно горять на обох базах — регенерують +4 HP/с, знімають сповільнення і повертають загублений чобіт!
+          </p>
+        </section>
+
+        <section class="rules-section">
+          <h3>🥊 Ближній бій та нові режими</h3>
+          <p>
+            <strong>Поштовх (F або зіткнення &lt; 25px):</strong> відкидає ворога на 60px; удар об снігову стіну чи перешкоду оглушує на 0.8с!<br />
+            <strong>Умивання снігом (&lt; 20px):</strong> підкрадись упритул — 1с захоплення засліплює ворога інеєм на 2с.<br />
+            <strong>🏰 Оборона фортеці:</strong> відбивай 5 хвиль ворогів за допомогою стаціонарного <strong>Снігового кулемета</strong> (<b>G</b> або клік по турелі, 10 сніжок/с, стеж за перегрівом).<br />
+            <strong>⚔️ Штурм:</strong> проривай ворожі бункери, штовхаючи перед собою пересувні <strong>щити-санчата</strong>!
           </p>
         </section>
 

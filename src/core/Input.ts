@@ -24,6 +24,7 @@ export class InputHandler {
   private canvasTouchId: number | null = null;
 
   // Mouse states
+  public isLMBHeld: boolean = false;
   public isChargingRMB: boolean = false;
   public placementDragUnit: Unit | null = null;
   private quickThrowCooldown: number = 0;
@@ -40,6 +41,7 @@ export class InputHandler {
   public onUpdateCharge?: (unit: Unit, aimPos: Vector2D, dt: number) => void;
   public onReleaseThrow?: (unit: Unit) => void;
   public onTogglePause?: () => void;
+  public onToggleTurret?: () => void;
 
   // Tactical Ability Callbacks
   public onBuildWall?: () => void;
@@ -150,6 +152,9 @@ export class InputHandler {
       } else if (code === 'KeyF') {
         e.preventDefault();
         this.onMedicThermos?.();
+      } else if (code === 'KeyG') {
+        e.preventDefault();
+        this.onToggleTurret?.();
       }
     });
 
@@ -205,6 +210,7 @@ export class InputHandler {
     this.pressedKeys.clear();
     this.virtualMove = { x: 0, y: 0 };
     this.virtualShieldHeld = false;
+    this.isLMBHeld = false;
     this.placementDragUnit = null;
     this.canvasTouchId = null;
     if (this.isChargingRMB) {
@@ -303,6 +309,7 @@ export class InputHandler {
   public handleMouseDown(clientX: number, clientY: number, button: number): void {
     const pos = this.toCanvasCoords(clientX, clientY);
     this.mousePos = pos;
+    if (button === 0) this.isLMBHeld = true;
 
     // 1. Placement Phase: click/drag reposition inside valid perimeter ONLY
     if (this.matchPhase === 'placement') {
@@ -388,6 +395,7 @@ export class InputHandler {
 
   public handleMouseUp(button: number): void {
     if (button === 0) {
+      this.isLMBHeld = false;
       this.placementDragUnit = null;
     }
 

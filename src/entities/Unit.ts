@@ -72,9 +72,18 @@ export class Unit {
   public slipVy: number = 0;
   public justCrashedSlip: boolean = false;
 
-  // Frost-Screen Blinder (RMB Mortar hit 1.5s) & Earmuff 1-Hit Shield Buff (Medic Thermos)
+  // Frost-Screen Blinder (RMB Mortar hit 1.5s / Face-Wash 2.0s) & Earmuff 1-Hit Shield Buff
   public frostBlindTimer: number = 0;
   public hasEarmuffBuff: boolean = false;
+
+  // Close-Combat Mechanics (Shove/Tackle & Snow Face-Wash) + Near-Miss Splash Slowdown
+  public shoveCooldown: number = 0;
+  public faceWashTimer: number = 0;
+  public faceWashCooldown: number = 0;
+  public splashSlowTimer: number = 0;
+
+  // Velocity Balance Constant: strictly clamped to 3.2 px/frame @ 60fps = 192 px/sec
+  public static readonly MAX_SPEED_PX_PER_SEC: number = 192;
 
   // Active Tactical Ability Cooldowns
   public boulderCooldown: number = 0;   // Q key (12s)
@@ -148,7 +157,8 @@ export class Unit {
       this.isAlive &&
       this.state !== UnitState.Stunned &&
       this.state !== UnitState.Airborne &&
-      this.slipTimer <= 0
+      this.slipTimer <= 0 &&
+      this.faceWashTimer <= 0
     );
   }
 
@@ -204,15 +214,16 @@ export class Unit {
   }
 
   public get effectiveSpeed(): number {
-    let spd = this.baseSpeed;
+    let spd = Math.min(this.baseSpeed, Unit.MAX_SPEED_PX_PER_SEC);
     if (this.bootsCount === 1) spd *= 0.5;       // Hopping on one foot at half speed!
     else if (this.bootsCount === 0) spd *= 0.42;
     if (this.hasLegInjury) spd *= 0.4;           // Localized Leg Injury: -60% speed for 4s!
+    if (this.splashSlowTimer > 0) spd *= 0.72;   // Snowball near-miss splash slowdown!
     if (this.inSnowDrift) spd *= 0.62;           // Deep snow drift drag
     if (this.isCrawling) spd *= 0.42;            // Wounded crawl speed
     if (this.isShielding) spd *= 0.5;            // 50% speed drop while holding Ice/Sled Shield
     if (this.buildWallTimer > 0) spd *= 0.15;    // Nearly stationary while digging snow wall
-    return spd;
+    return Math.min(Unit.MAX_SPEED_PX_PER_SEC, spd);
   }
 
   public setShieldState(active: boolean, aimX: number, aimY: number): void {
@@ -575,6 +586,21 @@ export class Unit {
     if (this.thermosCooldown > 0) this.thermosCooldown = Math.max(0, this.thermosCooldown - dt);
     if (this.legInjuryTimer > 0) this.legInjuryTimer = Math.max(0, this.legInjuryTimer - dt);
     if (this.armInjuryTimer > 0) this.armInjuryTimer = Math.max(0, this.armInjuryTimer - dt);
+    if (this.shoveCooldown > 0) this.shoveCooldown = Math.max(0, this.shoveCooldown - dt);
+    if (this.faceWashCooldown > 0) this.faceWashCooldown = Math.max(0, this.faceWashCooldown - dt);
+    if (this.splashSlowTimer > 0) this.splashSlowTimer = Math.max(0, this.splashSlowTimer - dt);
+
+    // Snow Face-Wash 1.0s Takedown Animation -> blinds victim with frost for 2.0s!
+    if (this.faceWashTimer > 0) {
+      this.faceWashTimer = Math.max(0, this.faceWashTimer - dt);
+      this.vx *= 0.78;
+      this.vy *= 0.78;
+      if (this.faceWashTimer <= 0) {
+        this.frostBlindTimer = Math.max(this.frostBlindTimer, 2.0);
+        this.say('🥶 Нічого не бачу!', 1.5);
+      }
+      return;
+    }
 
     // Sled/Ice Shield 10s recharge timer
     if (this.sledShieldCooldown > 0) {
@@ -714,9 +740,10 @@ export class Unit {
       return;
     }
 
-    // Moving with surface physics
-    const friction = this.onIce ? 0.96 : 0.82;
-    const maxSpeed = this.onIce ? Math.max(this.speed * 1.15, 130) : this.speed;
+    // Moving with Momentum / Inertia (0.25s friction curve prevents instant zig-zag dodging!)
+    const friction = this.onIce ? 0.96 : Math.pow(0.08, dt / 0.25);
+    const maxSpeed = Math.min(Unit.MAX_SPEED_PX_PER_SEC, this.onIce ? Math.max(this.speed * 1.1, 130) : this.speed);
+    const inertiaRate = this.onIce ? Math.min(1, dt * 2.6) : Math.min(1, dt / 0.25);
 
     if (this.state === UnitState.Moving || this.state === UnitState.Crawling) {
       const dx = this.targetX - this.x;
@@ -724,33 +751,27 @@ export class Unit {
       const dist = Math.hypot(dx, dy);
 
       if (dist < 4) {
-        if (!this.onIce) {
-          this.x = this.targetX;
-          this.y = this.targetY;
+        this.vx *= friction;
+        this.vy *= friction;
+        if (Math.hypot(this.vx, this.vy) < 10) {
           this.vx = 0;
           this.vy = 0;
           if (!this.isCrawling) this.state = UnitState.Idle;
-        } else {
-          this.vx *= friction;
-          this.vy *= friction;
-          if (Math.hypot(this.vx, this.vy) < 8 && !this.isCrawling) {
-            this.state = UnitState.Idle;
-          }
         }
       } else {
         const nx = dx / dist;
         const ny = dy / dist;
-        if (this.onIce) {
-          this.vx += nx * maxSpeed * 2.5 * dt;
-          this.vy += ny * maxSpeed * 2.5 * dt;
-          const v = Math.hypot(this.vx, this.vy);
-          if (v > maxSpeed) {
-            this.vx = (this.vx / v) * maxSpeed;
-            this.vy = (this.vy / v) * maxSpeed;
-          }
-        } else {
-          this.vx = nx * maxSpeed;
-          this.vy = ny * maxSpeed;
+        const desiredVx = nx * maxSpeed;
+        const desiredVy = ny * maxSpeed;
+
+        // Smooth 0.25s momentum curve when accelerating or reversing direction
+        this.vx += (desiredVx - this.vx) * inertiaRate;
+        this.vy += (desiredVy - this.vy) * inertiaRate;
+
+        const v = Math.hypot(this.vx, this.vy);
+        if (v > maxSpeed) {
+          this.vx = (this.vx / v) * maxSpeed;
+          this.vy = (this.vy / v) * maxSpeed;
         }
 
         this.walkAnim += dt;
@@ -761,9 +782,13 @@ export class Unit {
         }
       }
     } else {
-      // Idle friction decay
+      // Smooth idle momentum decay (~0.25s slide to stop)
       this.vx *= friction;
       this.vy *= friction;
+      if (Math.hypot(this.vx, this.vy) < 4) {
+        this.vx = 0;
+        this.vy = 0;
+      }
     }
 
     this.x += this.vx * dt;

@@ -19,7 +19,7 @@ export enum UnitState {
 
 export type ObstacleType = 'snowbank' | 'pinetree' | 'wall' | 'rock';
 
-export type GameMode = 'solo' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
+export type GameMode = 'solo' | 'fortress_defense' | 'assault' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
 
 export type BattleSizePreset = 'classic' | 'platoon' | 'horde_swarm' | 'custom';
 
@@ -137,6 +137,7 @@ export interface UnitSyncData {
   buildWallProgress?: number; // 0..1 while digging wall (C)
   isSlipping?: boolean;
   frostBlindTimer?: number;
+  faceWashTimer?: number;
   hasEarmuffBuff?: boolean;
   boulderCooldown?: number;
   icePatchCooldown?: number;
@@ -147,6 +148,18 @@ export interface UnitSyncData {
 }
 
 export interface PlayerSnowWall {
+  id: number;
+  team: Team;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+}
+
+export interface MovableSledShield {
   id: number;
   team: Team;
   x: number;
@@ -293,8 +306,9 @@ export interface GameStateSync {
   campfires?: CampfireData[];
   catapults?: SnowCatapultData[];
   snowDrifts?: SnowDriftZone[];
-  // Defensive Structures, Ice Patches & Boulders
+  // Defensive Structures, Ice Patches, Movable Sled-Shields & Boulders
   playerWalls?: PlayerSnowWall[];
+  movableShields?: MovableSledShield[];
   icePatches?: SlipperyIcePatch[];
   iceBoulders?: IceBoulderData[];
 }

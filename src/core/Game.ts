@@ -24,7 +24,7 @@ import { MachineGunNest } from '../entities/MachineGunNest';
 import { TrenchDirector } from '../trench/TrenchDirector';
 import { AvalancheHazard } from '../entities/AvalancheBall';
 import { ThermosProjectile } from '../entities/ThermosProjectile';
-import { AIDifficulty, AIRole, BattleSizePreset, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, IceBoulderData, MapDefinition, MatchPhase, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
+import { AIDifficulty, AIRole, BattleSizePreset, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, IceBoulderData, MapDefinition, MatchPhase, MovableSledShield, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
 
 export class Game {
   public canvas: HTMLCanvasElement;
@@ -106,8 +106,12 @@ export class Game {
   public thermoses: ThermosProjectile[] = [];
   public campfires: CampfireData[] = [];
   public playerWalls: PlayerSnowWall[] = [];
+  public movableShields: MovableSledShield[] = [];
   public icePatches: SlipperyIcePatch[] = [];
   public iceBoulders: Array<IceBoulderData & { hitUnitIds: Set<number> }> = [];
+  // Fortress Defense Wave State
+  public fortressWave: number = 1;
+  private fortressWaveTimer: number = 0;
   private nextBootId: number = 1;
   private nextThermosId: number = 1;
   private nextWallId: number = 1;
@@ -330,6 +334,7 @@ export class Game {
 
   public fireMachineGunShot(nest: MachineGunNest, targetPos: { x: number; y: number }): void {
     const muzzle = nest.getMuzzlePosition();
+    const isGatling = nest.isGatlingTurret;
     const sb = new Snowball(
       this.nextSnowballId++,
       muzzle.x,
@@ -338,15 +343,15 @@ export class Game {
       targetPos.y,
       nest.id,
       nest.team,
-      1.0,
-      false
+      isGatling ? 0.45 : 1.0,
+      false,
+      false,
+      false,
+      isGatling
     );
-    // Machine gun rounds fly flatter and 2.5x faster
-    const dist = Math.hypot(targetPos.x - muzzle.x, targetPos.y - muzzle.y);
-    sb.duration = Math.max(0.24, (dist / 700) * 0.42);
-    sb.maxH = Math.min(28, dist / 9.0);
     this.snowballs.push(sb);
-    this.sound.playWhoosh();
+    if (isGatling) this.sound.playGatlingPop();
+    else this.sound.playWhoosh();
     this.assets.spawnSnowPuff(muzzle.x, muzzle.y, 4, false);
   }
 
@@ -398,27 +403,36 @@ export class Game {
     this.input.onCanvasDown = (pos, button) => {
       if (this.getLocalTeam() !== 'player') return false;
 
-      // Trench Warfare: Machine Gun Control
-      if (this.mode === 'trench_warfare') {
-        // Check if user clicked on a friendly machine gun nest
+      // Trench Warfare / Fortress Defense / Assault: Stationary Snow-Gatling & Machine Gun Control
+      if (this.machineGunNests.length > 0) {
         const friendlyNests = this.machineGunNests.filter(n => n.team === 'player' && !n.destroyed);
         for (const nest of friendlyNests) {
           const dNest = Math.hypot(pos.x - nest.x, pos.y - nest.y);
-          if (dNest <= nest.radius + 15) {
+          if (dNest <= nest.radius + 18) {
             this.togglePlayerMGControl(nest);
             return true;
           }
         }
 
-        // If Machine Gun is actively controlled by player
         if (this.activeControlledNest && !this.activeControlledNest.destroyed) {
           if (button === 2) {
-            // Right-click exits machine gun control
             this.togglePlayerMGControl(null);
             return true;
           }
 
-          // Left-click triggers rapid snowball burst!
+          if (this.activeControlledNest.isGatlingTurret) {
+            // Continuous 10/sec Snow-Gatling fires on click AND while holding LMB in update(dt)!
+            if (this.activeControlledNest.isOverheated) {
+              this.sound.playWhoosh();
+              this.input.selectedUnit?.say(`♨️ Перегрів! (${this.activeControlledNest.overheatTimer.toFixed(1)}s)`, 0.9);
+            } else {
+              this.activeControlledNest.fireGatlingStream(0.11, pos.x, pos.y, (mNest, _m, tPos) => {
+                this.fireMachineGunShot(mNest, tPos);
+              });
+            }
+            return true;
+          }
+
           if (this.activeControlledNest.isReadyToBurst) {
             this.activeControlledNest.triggerBurst(pos.x, pos.y);
             if (this.input.selectedUnit) {
@@ -580,9 +594,16 @@ export class Game {
       }
     };
 
-    // 5. Tactical Defense & Offense Hotkey Callbacks (C, X, Q, F) + Solo Pause (Esc / P)
+    // 5. Tactical Defense & Offense Hotkey Callbacks (C, X, Q, F, G) + Solo Pause (Esc / P)
     this.input.onTogglePause = () => {
       this.togglePause();
+    };
+
+    this.input.onToggleTurret = () => {
+      if (this.isPaused || this.matchPhase !== 'combat') return;
+      if (this.machineGunNests.some(n => n.team === 'player' && !n.destroyed)) {
+        this.togglePlayerMGControl();
+      }
     };
 
     this.input.onBuildWall = () => {
@@ -625,6 +646,26 @@ export class Game {
       if (this.isPaused) return;
       const u = this.input.selectedUnit;
       if (!u || !u.isAlive || u.team !== this.getLocalTeam()) return;
+
+      // F Key Close-Combat Priority: Shove / Tackle (<= 48px) or Snow Face-Wash (< 20px) when enemy is right beside you!
+      if (!explicitPos && (!this.network.isConnected || this.network.isHost)) {
+        const enemies = (u.team === 'player' ? this.enemyUnits : this.playerUnits).filter(e => e.isAlive);
+        let closestEnemy: Unit | null = null;
+        let closestDist = Infinity;
+        for (const e of enemies) {
+          const d = Math.hypot(e.x - u.x, e.y - u.y);
+          if (d < closestDist) {
+            closestDist = d;
+            closestEnemy = e;
+          }
+        }
+        if (closestEnemy && closestDist <= 48) {
+          if (this.triggerCloseCombat(u, closestEnemy, closestDist < 22)) {
+            return;
+          }
+        }
+      }
+
       const tx = explicitPos ? explicitPos.x : this.input.mousePos.x;
       const ty = explicitPos ? explicitPos.y : this.input.mousePos.y;
       if (this.network.isConnected && !this.network.isHost) {
@@ -1106,6 +1147,7 @@ export class Game {
       }
       if (uData.isSlipping !== undefined) u.slipTimer = uData.isSlipping ? 0.5 : 0;
       if (uData.frostBlindTimer !== undefined) u.frostBlindTimer = uData.frostBlindTimer;
+      if (uData.faceWashTimer !== undefined) u.faceWashTimer = uData.faceWashTimer;
       if (uData.hasEarmuffBuff !== undefined) u.hasEarmuffBuff = uData.hasEarmuffBuff;
       if (uData.boulderCooldown !== undefined) u.boulderCooldown = uData.boulderCooldown;
       if (uData.icePatchCooldown !== undefined) u.icePatchCooldown = uData.icePatchCooldown;
@@ -1206,8 +1248,9 @@ export class Game {
       });
     }
 
-    // Synchronize Defensive Structures, Ice Patches & Rolling Boulders
+    // Synchronize Defensive Structures, Movable Sled-Shields, Ice Patches & Rolling Boulders
     if (state.playerWalls) this.playerWalls = state.playerWalls.map(w => ({ ...w }));
+    if (state.movableShields) this.movableShields = state.movableShields.map(s => ({ ...s }));
     if (state.icePatches) this.icePatches = state.icePatches.map(p => ({ ...p }));
     if (state.iceBoulders) {
       this.iceBoulders = state.iceBoulders.map(b => ({ ...b, hitUnitIds: new Set<number>() }));
@@ -1238,8 +1281,12 @@ export class Game {
     this.droppedBoots = [];
     this.thermoses = [];
     this.playerWalls = [];
+    this.movableShields = [];
     this.icePatches = [];
     this.iceBoulders = [];
+    this.activeControlledNest = null;
+    this.fortressWave = 1;
+    this.fortressWaveTimer = 14.0;
     this.assets.footsteps = [];
     this.assets.snowSplashes = [];
     this.assets.flyingDebris = [];
@@ -1510,6 +1557,119 @@ export class Game {
       this.enemyUnits = [];
 
       if (this.hordeHUDEl) this.hordeHUDEl.classList.remove('hidden');
+    } else if (this.mode === 'fortress_defense') {
+      // === ОБОРОНА ФОРТЕЦІ (DEFENSE): Snow Fortress + 2 Mountable Snow-Gatling Turrets vs Enemy Waves ===
+      this.playerCannon = null;
+      this.enemyCannon = null;
+      this.mortarSnowballs = [];
+      this.barbwires = [];
+      this.fallenUnits = [];
+      this.fortressWave = 1;
+      this.fortressWaveTimer = 13.0;
+      this.nextUnitId = 40;
+
+      // Fortified Snow Fortress Wall Ramparts on Left Side
+      this.snowBarriers = [
+        new SnowBarrier(1, 'player', 310, 72, 24, 118, 12),
+        new SnowBarrier(2, 'player', 310, 260, 24, 198, 14),
+        new SnowBarrier(3, 'player', 310, 528, 24, 120, 12)
+      ];
+
+      // 2 Mountable Stationary Snow-Gatling Turrets (10 mini-snowballs/sec + Heat Meter!)
+      const g1 = new MachineGunNest(1, 'player', 342, 224);
+      g1.isGatlingTurret = true;
+      const g2 = new MachineGunNest(2, 'player', 342, 496);
+      g2.isGatlingTurret = true;
+      this.machineGunNests = [g1, g2];
+
+      // 4 Defenders inside the fortress (Player + 2 Guards + 1 Medic)
+      this.playerUnits = [
+        new Unit(1, 'player', 240, 224),
+        new Unit(2, 'player', 210, 360),
+        new Unit(3, 'player', 240, 496),
+        new Unit(4, 'player', 148, 360)
+      ];
+      this.playerUnits[0].isBot = false;
+      this.playerUnits[1].isBot = true;
+      this.playerUnits[1].difficulty = this.difficulty;
+      this.playerUnits[1].role = 'guardian';
+      this.playerUnits[2].isBot = true;
+      this.playerUnits[2].difficulty = this.difficulty;
+      this.playerUnits[2].role = 'rifleman';
+      this.playerUnits[3].isBot = true;
+      this.playerUnits[3].difficulty = this.difficulty;
+      this.playerUnits[3].role = 'medic';
+
+      // Initial Wave 1 of Attacking Bots
+      this.enemyUnits = [];
+      this.spawnFortressWave(1);
+
+      if (this.hordeHUDEl) this.hordeHUDEl.classList.add('hidden');
+      if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
+      if (this.trenchHUDEl) this.trenchHUDEl.classList.remove('hidden');
+      if (this.btnMGControlEl) {
+        this.btnMGControlEl.textContent = '🔫 Кулемет [G]';
+        this.btnMGControlEl.className = 'ui-btn primary-btn';
+      }
+    } else if (this.mode === 'assault') {
+      // === ШТУРМ (ASSAULT): Attackers with Movable Sled-Shields vs Fortified Bot Bunkers ===
+      this.playerCannon = null;
+      this.enemyCannon = null;
+      this.mortarSnowballs = [];
+      this.barbwires = [];
+      this.fallenUnits = [];
+      this.nextUnitId = 40;
+
+      // Fortified Enemy Bot Bunkers on Right Side
+      this.snowBarriers = [
+        new SnowBarrier(1, 'enemy', 920, 88, 26, 132, 10),
+        new SnowBarrier(2, 'enemy', 920, 294, 26, 132, 10),
+        new SnowBarrier(3, 'enemy', 920, 500, 26, 132, 10)
+      ];
+      const enemyGatling = new MachineGunNest(10, 'enemy', 900, 360);
+      enemyGatling.isGatlingTurret = true;
+      this.machineGunNests = [enemyGatling];
+
+      // 2 Heavy Movable Sled-Shields (Mobile Cover pushed forward by advancing attackers!)
+      this.movableShields = [
+        { id: 1, team: 'player', x: 280, y: 205, width: 26, height: 84, hp: 140, maxHp: 140, destroyed: false },
+        { id: 2, team: 'player', x: 280, y: 430, width: 26, height: 84, hp: 140, maxHp: 140, destroyed: false }
+      ];
+
+      // 5 Attackers (Player + 3 Raiders/Flankers + 1 Medic)
+      this.playerUnits = [
+        new Unit(1, 'player', 210, 245),
+        new Unit(2, 'player', 195, 360),
+        new Unit(3, 'player', 210, 475),
+        new Unit(4, 'player', 145, 295),
+        new Unit(5, 'player', 145, 425)
+      ];
+      this.playerUnits.forEach((u, i) => {
+        u.isBot = i !== 0;
+        u.difficulty = this.difficulty;
+        if (i === 4) u.role = 'medic';
+        else if (i > 0) u.role = i === 2 ? 'flanker' : 'rusher';
+      });
+
+      // 5 Fortified Bot Bunker Defenders
+      this.enemyUnits = [
+        new Unit(11, 'enemy', 990, 155),
+        new Unit(12, 'enemy', 990, 360),
+        new Unit(13, 'enemy', 990, 565),
+        new Unit(14, 'enemy', 1070, 260),
+        new Unit(15, 'enemy', 1070, 460)
+      ];
+      this.enemyUnits.forEach((u, i) => {
+        u.isBot = true;
+        u.difficulty = this.difficulty;
+        if (i === 4) u.role = 'medic';
+        else if (i < 3) { u.role = 'guardian'; u.maxHp = 115; u.hp = 115; }
+        else u.role = 'sniper';
+      });
+
+      if (this.hordeHUDEl) this.hordeHUDEl.classList.add('hidden');
+      if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
+      if (this.trenchHUDEl) this.trenchHUDEl.classList.add('hidden');
     } else if (this.mode === 'duel') {
       this.snowBarriers = [];
       this.barbwires = [];
@@ -2827,20 +2987,23 @@ export class Game {
         }
       }
 
-      // 6. Update Snowballs and Collisions
-      const applyHighArcSplash = (sb: Snowball, directUnit?: Unit): void => {
-        if (sb.splashRadius <= 0) return;
+      // 6. Update Snowballs and Collisions (with 18px near-miss splash partial damage + slowdown!)
+      const applyImpactSplash = (sb: Snowball, directUnit?: Unit): void => {
+        const radius = Math.max(sb.splashRadius, sb.impactSplashRadius);
         const enemies = sb.ownerTeam === 'player' ? this.enemyUnits : this.playerUnits;
         for (const eu of enemies) {
           if (!eu.isAlive || eu === directUnit) continue;
           const d = Math.hypot(eu.x - sb.cx, eu.y - sb.groundY);
-          if (d <= sb.splashRadius + eu.radius) {
+          if (d <= radius + eu.radius) {
+            const isHighSplash = sb.splashRadius > 0;
+            const partialDmg = isHighSplash ? 18 : Math.max(4, Math.round(sb.damage * 0.45));
             const dx = eu.x - sb.cx;
             const dy = eu.y - sb.groundY;
             const dist = Math.hypot(dx, dy) || 1;
-            const impVx = (dx / dist) * 160;
-            const impVy = (dy / dist) * 160;
-            const splashRes = eu.takeHit(18, impVx, impVy);
+            const impVx = isHighSplash ? (dx / dist) * 160 : 0;
+            const impVy = isHighSplash ? (dy / dist) * 160 : 0;
+            const splashRes = eu.takeHit(partialDmg, impVx, impVy);
+            eu.splashSlowTimer = Math.max(eu.splashSlowTimer, 0.7); // Near-miss snow splash slowdown!
             if (sb.ownerTeam === this.getLocalTeam()) this.matchHits++;
             if (splashRes.lostHat) this.assets.spawnFlyingHat(eu.x, eu.y, eu.team, impVx, impVy, eu.role as any);
             if (splashRes.lostBootSide) this.assets.spawnFlyingBoot(eu.x, eu.y, eu.team, splashRes.lostBootSide, impVx, impVy);
@@ -2856,9 +3019,7 @@ export class Game {
         sb.update(dt, this.currentMap.windSpeed);
         if (sb.dead) {
           this.assets.spawnSnowPuff(sb.cx, sb.groundY, sb.isHighArc ? 12 : 5, sb.isMega || sb.isHighArc);
-          if (sb.isHighArc || sb.isMega) {
-            applyHighArcSplash(sb);
-          }
+          applyImpactSplash(sb);
           continue;
         }
 
@@ -2882,7 +3043,7 @@ export class Game {
             if (sb.isMega || sb.isHighArc) {
               this.sound.playMegaHit();
               this.assets.spawnSnowPuff(sb.cx, sb.groundY, 12, true);
-              applyHighArcSplash(sb);
+              applyImpactSplash(sb);
             } else {
               this.sound.playCrumble();
               this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, false);
@@ -2908,6 +3069,31 @@ export class Game {
               }
               this.sound.playCrumble();
               this.assets.spawnSnowPuff(sb.cx, sb.groundY, 8, false);
+              break;
+            }
+          }
+        }
+
+        if (sb.dead) continue;
+
+    // Check snowball hit on team's own / enemy's Movable Sled-Shields (Assault Mobile Cover!)
+        if (!sb.dead && !(sb.isHighArc && sb.cz > 48)) {
+          for (const ms of this.movableShields) {
+            if (ms.destroyed || ms.team === sb.ownerTeam) continue;
+            const cx = Math.max(ms.x, Math.min(sb.cx, ms.x + ms.width));
+            const cy = Math.max(ms.y, Math.min(sb.groundY, ms.y + ms.height));
+            if (Math.hypot(sb.cx - cx, sb.groundY - cy) <= sb.radius + 2) {
+              sb.dead = true;
+              ms.hp -= sb.damage;
+              if (ms.hp <= 0) {
+                ms.hp = 0;
+                ms.destroyed = true;
+                this.sound.playIceShatter();
+                this.assets.spawnIceShatter(ms.x + ms.width / 2, ms.y + ms.height / 2);
+              } else {
+                this.sound.playHit();
+                this.assets.spawnSnowPuff(sb.cx, sb.groundY, 7, false);
+              }
               break;
             }
           }
@@ -2959,7 +3145,7 @@ export class Game {
             if (sb.isMega || sb.isHighArc) {
               this.sound.playMegaHit();
               this.assets.spawnSnowPuff(sb.cx, sb.groundY, 14, true);
-              applyHighArcSplash(sb, u);
+              applyImpactSplash(sb, u);
             } else {
               this.sound.playHit();
               this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, false);
@@ -2998,7 +3184,7 @@ export class Game {
               if (sb.isMega || sb.isHighArc) {
                 this.sound.playMegaHit();
                 this.assets.spawnSnowPuff(sb.cx, sb.groundY, 12, true);
-                applyHighArcSplash(sb);
+                applyImpactSplash(sb);
               } else {
                 this.sound.playCrumble();
                 this.assets.spawnSnowPuff(sb.cx, sb.groundY, 5, false);
@@ -3008,14 +3194,14 @@ export class Game {
           }
         }
 
-        // Check Snowball Hits on Stationary Machine Gun Nests (Trench Warfare)
+        // Check Snowball Hits on Stationary Machine Gun Nests / Snow-Gatling Turrets
         // Outgoing friendly fire ignores team's own gun mount!
-        if (!sb.dead && this.mode === 'trench_warfare') {
+        if (!sb.dead && (this.mode === 'trench_warfare' || this.mode === 'fortress_defense' || this.mode === 'assault')) {
           for (const nest of this.machineGunNests) {
             if (nest.team === sb.ownerTeam) continue;
             if (nest.checkSnowballHit(sb.cx, sb.groundY, sb.radius)) {
               sb.dead = true;
-              nest.takeDamage(sb.damage * 6);
+              nest.takeDamage(nest.isGatlingTurret ? Math.max(8, sb.damage) : sb.damage * 6);
               this.sound.playHit();
               this.assets.spawnSnowPuff(sb.cx, sb.groundY, 14, sb.isMega);
               break;
@@ -3137,6 +3323,50 @@ export class Game {
         this.defenseDirector.update(dt, this.playerUnits, this.enemyUnits, (team, role, x, y) => {
           this.spawnDefenseReinforcement(team, role, x, y);
         });
+      }
+
+      // 6c-bis. Close-Combat Mechanics (Shove/Tackle + Snow Face-Wash) & Movable Sled-Shield Pushing
+      this.updateCloseCombatAndShields(dt);
+
+      // 6c-ter. Fortress Defense & Assault Turrets (Stationary Snow-Gatling 10/sec + Enemy Waves)
+      if (this.mode === 'fortress_defense' || this.mode === 'assault') {
+        if (this.activeControlledNest && !this.activeControlledNest.destroyed) {
+          this.activeControlledNest.barrelAngle = Math.atan2(
+            this.input.mousePos.y - this.activeControlledNest.y,
+            this.input.mousePos.x - this.activeControlledNest.x
+          );
+          if (this.input.isLMBHeld && this.activeControlledNest.isGatlingTurret) {
+            this.activeControlledNest.fireGatlingStream(
+              dt,
+              this.input.mousePos.x,
+              this.input.mousePos.y,
+              (mNest, _m, tPos) => this.fireMachineGunShot(mNest, tPos)
+            );
+          }
+        }
+        for (const nest of this.machineGunNests) {
+          const friendly = nest.team === 'player' ? this.playerUnits : this.enemyUnits;
+          const enemy = nest.team === 'player' ? this.enemyUnits : this.playerUnits;
+          nest.update(dt, friendly, enemy, (mNest, _muzzlePos, targetPos) => {
+            this.fireMachineGunShot(mNest, targetPos);
+          });
+        }
+        if (this.activeControlledNest && !this.activeControlledNest.isPlayerControlled) {
+          this.togglePlayerMGControl(null);
+        }
+
+        // Fortress Defense escalating enemy waves (5 waves total; surviving all wins!)
+        if (this.mode === 'fortress_defense') {
+          const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
+          if (this.fortressWave < 5) {
+            this.fortressWaveTimer -= dt;
+            if (livingEnemies === 0 || this.fortressWaveTimer <= 0) {
+              this.fortressWave++;
+              this.fortressWaveTimer = 14.0;
+              this.spawnFortressWave(this.fortressWave);
+            }
+          }
+        }
       }
 
       // 6d. Trench Warfare systems
@@ -3322,6 +3552,199 @@ export class Game {
     }
   }
 
+  /**
+   * Spawns an attacking enemy wave for Fortress Defense mode (Waves 1-5)
+   */
+  public spawnFortressWave(waveNum: number): void {
+    const count = 3 + waveNum * 2; // Wave 1: 5, Wave 2: 7, Wave 3: 9, Wave 4: 11, Wave 5: 13
+    for (let i = 0; i < count; i++) {
+      const y = 80 + ((i + 0.5) / count) * (this.height - 160);
+      const x = this.width - 70 - (i % 2) * 34;
+      const u = new Unit(this.nextUnitId++, 'enemy', x, y);
+      u.isBot = true;
+      u.difficulty = this.difficulty;
+      u.role = i === count - 1 ? 'medic' : i % 3 === 1 ? 'flanker' : 'rusher';
+      if (i === 0) u.say(`⚔️ Хвиля ${waveNum}!`, 1.8);
+      this.enemyUnits.push(u);
+      this.assets.spawnSnowPuff(x, y, 8, false);
+    }
+  }
+
+  /**
+   * Close-Combat Mechanics:
+   * - Snow Face-Wash (< 20px point-blank / sneak): 1.0s takedown scrub -> 2.0s frost blindness!
+   * - Shove / Tackle (F key <= 48px or auto-run < 25px): 60px knockback + 0.8s stun if slammed into wall/obstacle!
+   */
+  public triggerCloseCombat(attacker: Unit, target: Unit, allowFaceWash: boolean): boolean {
+    if (!attacker.canAct || !target.isAlive || target.state === UnitState.Airborne) return false;
+    const dx = target.x - attacker.x;
+    const dy = target.y - attacker.y;
+    const dist = Math.hypot(dx, dy);
+
+    // 1. Snow Face-Wash (point-blank < 20px / sneaking behind enemy)
+    if (allowFaceWash && dist < 22 && attacker.faceWashCooldown <= 0 && target.faceWashTimer <= 0) {
+      attacker.faceWashCooldown = 4.5;
+      attacker.shoveCooldown = 1.6;
+      target.faceWashTimer = 1.0; // 1.0s takedown animation -> 2.0s frost blindness!
+      target.vx = 0;
+      target.vy = 0;
+      target.state = UnitState.Idle;
+      attacker.say('❄️ Умив снігом!', 1.4);
+      target.say('🥶 Умивання!', 1.1);
+      this.sound.playFaceWash();
+      this.assets.spawnSnowPuff(target.x, target.y, 14, true);
+      return true;
+    }
+
+    // 2. Shove / Tackle: 60px knockback + comedic bonk + 0.8s stun on wall/obstacle slam!
+    if (attacker.shoveCooldown > 0) return false;
+    attacker.shoveCooldown = 1.6;
+
+    const len = dist || 1;
+    const nx = dx / len;
+    const ny = dy / len;
+    const knockDist = 60;
+    const desiredX = Math.max(target.radius + 6, Math.min(this.width - target.radius - 6, target.x + nx * knockDist));
+    const desiredY = Math.max(target.radius + 6, Math.min(this.height - target.radius - 6, target.y + ny * knockDist));
+
+    let slammedWall = false;
+    let finalX = target.x;
+    let finalY = target.y;
+    const steps = 6;
+    for (let s = 1; s <= steps; s++) {
+      const px = target.x + ((desiredX - target.x) * s) / steps;
+      const py = target.y + ((desiredY - target.y) * s) / steps;
+
+      // Check obstacles
+      for (const obs of this.obstacles) {
+        if (obs.destroyed) continue;
+        const r = obs.resolveUnitCollision(px, py, target.radius);
+        if (r.x !== px || r.y !== py) {
+          finalX = r.x; finalY = r.y; slammedWall = true; break;
+        }
+      }
+      if (slammedWall) break;
+
+      // Check player-built snow walls
+      for (const pw of this.playerWalls) {
+        if (pw.destroyed) continue;
+        const cx = Math.max(pw.x, Math.min(px, pw.x + pw.width));
+        const cy = Math.max(pw.y, Math.min(py, pw.y + pw.height));
+        if (Math.hypot(px - cx, py - cy) < target.radius) {
+          slammedWall = true; break;
+        }
+      }
+      if (slammedWall) break;
+
+      // Check trench snow barriers
+      for (const bar of this.snowBarriers) {
+        if (bar.destroyed) continue;
+        const r = bar.resolveUnitCollision(px, py, target.radius);
+        if (r.x !== px || r.y !== py) {
+          finalX = r.x; finalY = r.y; slammedWall = true; break;
+        }
+      }
+      if (slammedWall) break;
+
+      finalX = px;
+      finalY = py;
+    }
+
+    target.x = finalX;
+    target.y = finalY;
+    target.targetX = finalX;
+    target.targetY = finalY;
+    target.vx = nx * 95;
+    target.vy = ny * 95;
+
+    this.sound.playShoveBonk();
+    this.assets.spawnSnowPuff(target.x, target.y, 10, false);
+    attacker.say('💥 Поштовх!', 1.0);
+
+    if (slammedWall) {
+      target.trip(0.8); // 0.8s stun if knocked into snow wall or obstacle!
+      this.sound.playStun();
+      target.say('💫 Бах об стіну!', 1.2);
+    }
+    return true;
+  }
+
+  /**
+   * Automatic Close-Combat Check (< 20px Face-Wash / < 25px Shove) & Movable Sled-Shield Pushing (Assault)
+   */
+  private updateCloseCombatAndShields(dt: number): void {
+    // 1. Movable Sled-Shield Pushing (Assault Mode)
+    for (const ms of this.movableShields) {
+      if (ms.destroyed) continue;
+      const allies = ms.team === 'player' ? this.playerUnits : this.enemyUnits;
+      const enemies = ms.team === 'player' ? this.enemyUnits : this.playerUnits;
+      const pushDir = ms.team === 'player' ? 1 : -1;
+
+      for (const u of allies) {
+        if (!u.isAlive || !u.canAct) continue;
+        const cx = Math.max(ms.x, Math.min(u.x, ms.x + ms.width));
+        const cy = Math.max(ms.y, Math.min(u.y, ms.y + ms.height));
+        const d = Math.hypot(u.x - cx, u.y - cy);
+        if (d < u.radius + 8) {
+          // Friendly attacker pushing the sled-shield forward!
+          const pushingForward = pushDir > 0 ? (u.vx > 15 || u.targetX > u.x + 8) : (u.vx < -15 || u.targetX < u.x - 8);
+          if (pushingForward) {
+            const pushSpd = Math.min(115, Math.max(70, Math.abs(u.vx) * 0.85));
+            ms.x = Math.max(120, Math.min(this.width - 210, ms.x + pushDir * pushSpd * dt));
+            ms.y = Math.max(52, Math.min(this.height - ms.height - 52, ms.y + u.vy * 0.35 * dt));
+          }
+          // Keep unit cleanly behind the sled-shield
+          if (pushDir > 0 && u.x > ms.x - u.radius && u.x < ms.x + ms.width * 0.6) {
+            u.x = ms.x - u.radius;
+          }
+        }
+      }
+
+      // Block enemies from walking straight through movable sled-shields
+      for (const e of enemies) {
+        if (!e.isAlive) continue;
+        const cx = Math.max(ms.x, Math.min(e.x, ms.x + ms.width));
+        const cy = Math.max(ms.y, Math.min(e.y, ms.y + ms.height));
+        const d = Math.hypot(e.x - cx, e.y - cy);
+        if (d < e.radius) {
+          const dx = e.x - cx || (pushDir > 0 ? 1 : -1);
+          const dy = e.y - cy;
+          const len = Math.hypot(dx, dy) || 1;
+          e.x = cx + (dx / len) * e.radius;
+          e.y = cy + (dy / len) * e.radius;
+        }
+      }
+    }
+
+    // 2. Automatic Close-Combat Collision (< 20px Snow Face-Wash / < 25px Shove & Tackle)
+    for (const p of this.playerUnits) {
+      if (!p.isAlive || !p.canAct) continue;
+      for (const e of this.enemyUnits) {
+        if (!e.isAlive) continue;
+        const dist = Math.hypot(e.x - p.x, e.y - p.y);
+        if (dist >= 25) continue;
+
+        const pSpeed = Math.hypot(p.vx, p.vy);
+        const eSpeed = Math.hypot(e.vx, e.vy);
+        const pBehindE = (e.facing >= 0 && p.x < e.x) || (e.facing < 0 && p.x > e.x);
+
+        // Point-blank < 20px sneak/flank triggers Snow Face-Wash!
+        if (dist < 20 && (pBehindE || !p.isBot) && p.faceWashCooldown <= 0 && e.faceWashTimer <= 0) {
+          this.triggerCloseCombat(p, e, true);
+          break;
+        }
+        // Running into enemy within < 25px triggers automatic Shove / Tackle!
+        if (pSpeed >= eSpeed && p.shoveCooldown <= 0) {
+          this.triggerCloseCombat(p, e, false);
+          break;
+        } else if (e.canAct && e.shoveCooldown <= 0) {
+          this.triggerCloseCombat(e, p, false);
+          break;
+        }
+      }
+    }
+  }
+
   private handleUnitKnockout(u: Unit, hitVx: number, hitVy: number): void {
     this.assets.spawnDeathFlyingItems(u.x, u.y, u.team, u.role as any, hitVx, hitVy);
     this.assets.spawnSnowPuff(u.x, u.y, 12, false);
@@ -3396,6 +3819,7 @@ export class Game {
         buildWallProgress: Math.round(u.buildWallProgress * 100) / 100,
         isSlipping: u.isSlipping,
         frostBlindTimer: Math.round(u.frostBlindTimer * 10) / 10,
+        faceWashTimer: Math.round(u.faceWashTimer * 10) / 10,
         hasEarmuffBuff: u.hasEarmuffBuff,
         boulderCooldown: Math.round(u.boulderCooldown * 10) / 10,
         icePatchCooldown: Math.round(u.icePatchCooldown * 10) / 10,
@@ -3477,6 +3901,7 @@ export class Game {
       })),
       snowDrifts: this.snowDrifts.map(d => ({ ...d })),
       playerWalls: this.playerWalls.map(w => ({ ...w })),
+      movableShields: this.movableShields.map(s => ({ ...s })),
       icePatches: this.icePatches.map(p => ({ ...p, life: Math.round(p.life * 10) / 10 })),
       iceBoulders: this.iceBoulders.map(b => ({
         id: b.id,
@@ -3546,6 +3971,32 @@ export class Game {
           'DEFEAT!',
           playerCannonDead ? 'Your Heavy Snow-Cannon was demolished!' : 'Your defense line has been broken.'
         );
+      }
+      return;
+    }
+
+    if (this.mode === 'fortress_defense') {
+      if (playersAlive === 0 && !this.isGameOver) {
+        this.isGameOver = true;
+        this.sound.playDefeat();
+        this.showStatusBanner(false, 'ФОРТЕЦЯ ВПАЛА!', `Захисники трималися до Хвилі ${this.fortressWave}/5.`);
+      } else if (this.fortressWave >= 5 && enemiesAlive === 0 && !this.isGameOver) {
+        this.isGameOver = true;
+        this.sound.playVictory();
+        this.showStatusBanner(true, 'ФОРТЕЦЮ ВРЯТОВАНО!', 'Усі 5 хвиль штурму відбито сніговим кулеметом!');
+      }
+      return;
+    }
+
+    if (this.mode === 'assault') {
+      if (enemiesAlive === 0 && !this.isGameOver) {
+        this.isGameOver = true;
+        this.sound.playVictory();
+        this.showStatusBanner(true, 'ШТУРМ УСПІШНИЙ!', 'Ворожі снігові бункери прорвано та захоплено!');
+      } else if (playersAlive === 0 && !this.isGameOver) {
+        this.isGameOver = true;
+        this.sound.playDefeat();
+        this.showStatusBanner(false, 'ШТУРМ ЗІРВАНО!', 'Штурмовий загін зазнав поразки перед бункерами.');
       }
       return;
     }
@@ -3626,6 +4077,10 @@ export class Game {
         this.spawnTimerEl.textContent = this.defenseDirector.formattedReinforcementCountdown;
       } else if (this.mode === 'horde') {
         this.spawnTimerEl.textContent = `${this.hordeDirector.formattedTime} • W${this.hordeDirector.waveNumber}`;
+      } else if (this.mode === 'fortress_defense') {
+        this.spawnTimerEl.textContent = `🏰 Хвиля ${this.fortressWave}/5`;
+      } else if (this.mode === 'assault') {
+        this.spawnTimerEl.textContent = '⚔️ Штурм';
       } else {
         this.spawnTimerEl.textContent = 'VS';
       }
@@ -3808,18 +4263,16 @@ export class Game {
           this.assets.drawBarbwire(ctx, wire);
         }
       }
+    }
 
-      // Segmented Snow Barrier Walls along parapets
-      for (const barrier of this.snowBarriers) {
-        this.assets.drawSnowBarrier(ctx, barrier);
-      }
+    // Segmented Snow Barrier Walls (Trench Warfare, Fortress Defense, Assault, Solo/Team)
+    for (const barrier of this.snowBarriers) {
+      this.assets.drawSnowBarrier(ctx, barrier);
+    }
 
-      // Stationary Machine Gun Nests (only in trench_warfare)
-      if (this.mode === 'trench_warfare') {
-        for (const nest of this.machineGunNests) {
-          this.assets.drawMachineGunNest(ctx, nest, nest === this.activeControlledNest);
-        }
-      }
+    // Stationary Machine Gun Nests & Snow-Gatling Turrets
+    for (const nest of this.machineGunNests) {
+      this.assets.drawMachineGunNest(ctx, nest, nest === this.activeControlledNest);
     }
 
     // 2c. Slippery Ice Patches, Wooden Snow Catapults, Permanent Base Bonfires & Collectible Boots
@@ -3837,6 +4290,9 @@ export class Game {
     }
     for (const pw of this.playerWalls) {
       this.assets.drawPlayerSnowWall(ctx, pw);
+    }
+    for (const ms of this.movableShields) {
+      this.assets.drawMovableSledShield(ctx, ms);
     }
     for (const b of this.iceBoulders) {
       this.assets.drawIceBoulder(ctx, b);
@@ -4006,7 +4462,9 @@ export class Game {
           isSlipping: u.isSlipping,
           hasEarmuffBuff: u.hasEarmuffBuff,
           legInjuryTimer: u.legInjuryTimer,
-          armInjuryTimer: u.armInjuryTimer
+          armInjuryTimer: u.armInjuryTimer,
+          faceWashTimer: u.faceWashTimer,
+          frostBlindTimer: u.frostBlindTimer
         },
         isSelected
       );
@@ -4086,15 +4544,16 @@ export class Game {
       ctx.restore();
     }
 
-    // 7c. Manual Machine Gun Targeting Reticle Preview
-    if (this.mode === 'trench_warfare' && this.activeControlledNest && !this.activeControlledNest.destroyed) {
+    // 7c. Manual Machine Gun / Snow-Gatling Targeting Reticle Preview
+    if ((this.mode === 'trench_warfare' || this.mode === 'fortress_defense' || this.mode === 'assault') && this.activeControlledNest && !this.activeControlledNest.destroyed) {
       const mouse = this.input.mousePos;
       const nest = this.activeControlledNest;
+      const canFire = nest.isGatlingTurret ? !nest.isOverheated : nest.isReadyToBurst;
 
       ctx.save();
       // Dashed tracer line from gun nest to mouse
       ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = nest.isReadyToBurst ? '#38bdf8' : '#f97316';
+      ctx.strokeStyle = canFire ? '#38bdf8' : '#f97316';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(nest.x, nest.y);
@@ -4103,24 +4562,33 @@ export class Game {
       ctx.setLineDash([]);
 
       // Target reticle
-      ctx.fillStyle = nest.isReadyToBurst ? '#38bdf8' : '#f97316';
+      ctx.fillStyle = canFire ? '#38bdf8' : '#f97316';
       ctx.beginPath();
       ctx.arc(mouse.x, mouse.y, 5, 0, Math.PI * 2);
       ctx.fill();
 
       // Top banner indicator
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = canFire ? '#38bdf8' : '#f97316';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(this.width / 2 - 180, 14, 360, 26, 6);
+      ctx.roundRect(this.width / 2 - 210, 14, 420, 26, 6);
       ctx.fill();
       ctx.stroke();
 
       ctx.font = 'bold 11px "Segoe UI", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      if (nest.isReadyToBurst) {
+      if (nest.isGatlingTurret) {
+        if (!nest.isOverheated) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillText(`🔫 СНІГОВИЙ КУЛЕМЕТ: Утримуй ЛКМ (10/с) • Нагрів ${Math.round(nest.heat)}% (ПКМ/G — вихід)`, this.width / 2, 27);
+        } else {
+          const cd = nest.overheatTimer.toFixed(1);
+          ctx.fillStyle = '#f97316';
+          ctx.fillText(`♨️ КУЛЕМЕТ ПЕРЕГРІТИЙ: Охолодження (${cd}с)...`, this.width / 2, 27);
+        }
+      } else if (nest.isReadyToBurst) {
         ctx.fillStyle = '#38bdf8';
         ctx.fillText('🔫 MG READY: Click to fire rapid burst! (R-Click to exit)', this.width / 2, 27);
       } else {

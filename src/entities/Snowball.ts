@@ -24,9 +24,14 @@ export class Snowball {
   public readonly knockback: number;
   public readonly isHighArc: boolean;
   public readonly isSlush: boolean;
+  public readonly isGatlingMini: boolean;
   public readonly appliesFrostBlind: boolean;
   public readonly splashRadius: number;
+  public readonly impactSplashRadius: number = 18; // 18px near-miss splash radius
   public windOffset: number = 0;
+
+  // Velocity Balance Constant: 13.5 px/frame @ 60fps = 810 px/sec (~4.2x unit speed!)
+  public static readonly BASE_SPEED_PX_PER_SEC: number = 810;
 
   constructor(
     public readonly id: number,
@@ -39,25 +44,29 @@ export class Snowball {
     public readonly power: number = 0.5,
     public readonly isMega: boolean = false,
     isHighArc: boolean = false,
-    isSlush: boolean = false
+    isSlush: boolean = false,
+    isGatlingMini: boolean = false
   ) {
     this.cx = sx;
     this.groundY = sy;
     this.cy = sy;
     this.isHighArc = isHighArc;
     this.isSlush = isSlush;
+    this.isGatlingMini = isGatlingMini;
     this.appliesFrostBlind = isHighArc || isMega;
-    this.radius = isMega ? 13.5 : isHighArc ? 10 : isSlush ? 5.8 : 7;
+    this.radius = isMega ? 13.5 : isHighArc ? 10 : isGatlingMini ? 5.2 : isSlush ? 5.8 : 7;
 
     // Clamp range according to throw type
     const rawDx = targetX - sx;
     const rawDy = targetY - sy;
     const rawDist = Math.hypot(rawDx, rawDy) || 1;
     const maxRange = isHighArc || isMega
-      ? 240 + Math.min(1, power) * 800   // Parabolic Mortar target moves outward dynamically with charge!
-      : isSlush
-        ? 340                             // Close-combat slush shotgun spread
-        : 400;                            // Short-to-medium LMB quick-throw
+      ? 260 + Math.min(1, power) * 840   // Parabolic Mortar target moves outward dynamically with charge!
+      : isGatlingMini
+        ? 760                             // Stationary Snow-Gatling rapid stream range
+        : isSlush
+          ? 380                           // Close-combat slush shotgun spread
+          : 540;                          // Crisp flat quick-throw
 
     const clampedDist = Math.min(rawDist, maxRange);
     this.ex = sx + (rawDx / rawDist) * clampedDist;
@@ -75,6 +84,12 @@ export class Snowball {
       this.obstacleDamage = p >= 0.6 ? 2 : 1;
       this.knockback = Math.round(160 + p * 150);
       this.splashRadius = Math.round(34 + p * 26);
+    } else if (isGatlingMini) {
+      // Stationary Snow-Gatling mini-snowball (10/sec, low damage)
+      this.damage = 7;
+      this.obstacleDamage = 1;
+      this.knockback = 0;
+      this.splashRadius = 0;
     } else if (isSlush) {
       // Triple-click LMB Shotgun Slush Ball
       this.damage = 12;
@@ -91,13 +106,13 @@ export class Snowball {
 
     const dist = Math.hypot(this.ex - sx, this.ey - sy);
     if (isHighArc || isMega) {
-      const speedPxPerSec = 520 + Math.min(1, power) * 260;
-      this.duration = Math.max(0.55, dist / speedPxPerSec);
-      this.maxH = Math.min(230, Math.max(95, dist / 2.2) * (0.78 + Math.min(1, power) * 0.35));
+      const speedPxPerSec = Snowball.BASE_SPEED_PX_PER_SEC + Math.min(1, power) * 180;
+      this.duration = Math.max(0.32, dist / speedPxPerSec);
+      this.maxH = Math.min(210, Math.max(85, dist / 2.4) * (0.76 + Math.min(1, power) * 0.32));
     } else {
-      const speedPxPerSec = isSlush ? 460 : 430;
-      this.duration = Math.max(0.26, dist / speedPxPerSec);
-      this.maxH = Math.min(32, dist / 9.2);
+      const speedPxPerSec = isGatlingMini ? 840 : Snowball.BASE_SPEED_PX_PER_SEC; // 13.5 px/frame!
+      this.duration = Math.max(0.14, dist / speedPxPerSec);
+      this.maxH = Math.min(26, dist / 11.0);
     }
   }
 

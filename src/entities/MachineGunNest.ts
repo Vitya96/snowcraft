@@ -18,15 +18,21 @@ export class MachineGunNest {
   public isPlayerControlled: boolean = false;
   public mannedBy: Unit | null = null;
 
-  // Burst & Overheat
+  // Burst, Snow-Gatling Rapid Stream (10 shots/sec) & Heat Meter (0..100)
+  public isGatlingTurret: boolean = false;
+  public heat: number = 0;            // 0..100 heat meter
+  public readonly maxHeat: number = 100;
+  public readonly gatlingInterval: number = 0.1; // Exact 10 mini-snowballs/sec!
+  public gatlingShotCooldown: number = 0;
   public readonly maxBurstShots: number = 7;
   public burstShotsRemaining: number = 0;
   public burstShotCooldown: number = 0;
-  public readonly burstInterval: number = 0.11; // 110ms between burst rounds
+  public readonly burstInterval: number = 0.1; // 10 shots/sec
   public overheatTimer: number = 0;
   public readonly overheatDuration: number = 2.5; // 2.5s overheat cooldown
   public targetPos: Vector2D | null = null;
   public muzzleFlashTimer: number = 0;
+  public isFiringContinuous: boolean = false;
 
   constructor(
     public readonly id: number,
@@ -109,6 +115,50 @@ export class MachineGunNest {
   }
 
   /**
+   * Continuous rapid-fire stream for Stationary Snow-Gatling (10 shots/sec, builds heat meter!)
+   */
+  public fireGatlingStream(
+    dt: number,
+    aimX: number,
+    aimY: number,
+    onFireShot: (nest: MachineGunNest, muzzlePos: Vector2D, targetPos: Vector2D) => void
+  ): boolean {
+    if (this.destroyed || !this.isManned || this.overheatTimer > 0) {
+      this.isFiringContinuous = false;
+      return false;
+    }
+
+    this.isFiringContinuous = true;
+    this.barrelAngle = Math.atan2(aimY - this.y, aimX - this.x);
+    this.targetPos = { x: aimX, y: aimY };
+
+    this.gatlingShotCooldown -= dt;
+    if (this.gatlingShotCooldown > 0) {
+      return false;
+    }
+
+    // Fire 1 mini-snowball (exact 10 shots/sec) and build Heat Meter!
+    this.gatlingShotCooldown = Math.max(0, this.gatlingShotCooldown + this.gatlingInterval);
+    this.muzzleFlashTimer = 0.065;
+    this.heat = Math.min(this.maxHeat, this.heat + 4.8);
+
+    const jitter = (Math.random() - 0.5) * 0.11;
+    const dist = Math.max(220, Math.hypot(aimX - this.x, aimY - this.y));
+    const ang = this.barrelAngle + jitter;
+    const muzzle = this.getMuzzlePosition();
+    onFireShot(this, muzzle, {
+      x: this.x + Math.cos(ang) * dist,
+      y: this.y + Math.sin(ang) * dist
+    });
+
+    if (this.heat >= this.maxHeat) {
+      this.overheatTimer = this.overheatDuration;
+      this.isFiringContinuous = false;
+    }
+    return true;
+  }
+
+  /**
    * Updates manning detection, burst shooting, and overheat cooling
    */
   public update(
@@ -120,6 +170,9 @@ export class MachineGunNest {
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer -= dt;
     }
+    if (this.gatlingShotCooldown > 0 && !this.isFiringContinuous) {
+      this.gatlingShotCooldown = Math.max(0, this.gatlingShotCooldown - dt);
+    }
 
     if (this.destroyed) {
       if (this.mannedBy) {
@@ -127,13 +180,19 @@ export class MachineGunNest {
         this.mannedBy = null;
       }
       this.isPlayerControlled = false;
+      this.isFiringContinuous = false;
+      this.heat = 0;
       return;
     }
 
-    // Overheat countdown
+    // Overheat countdown & smooth heat dissipation when not firing
     if (this.overheatTimer > 0) {
       this.overheatTimer = Math.max(0, this.overheatTimer - dt);
+      this.heat = Math.max(0, (this.overheatTimer / this.overheatDuration) * this.maxHeat);
+    } else if (!this.isFiringContinuous && this.burstShotsRemaining <= 0 && this.heat > 0) {
+      this.heat = Math.max(0, this.heat - 28 * dt);
     }
+    this.isFiringContinuous = false;
 
     // Gunner occupancy validation: ensure gunner is still in trigger zone
     const slot = this.getGunnerSlot();
