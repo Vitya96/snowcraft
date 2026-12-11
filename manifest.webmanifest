@@ -1,0 +1,26 @@
+{
+  "name": "SnowCraft — Сніжки Онлайн",
+  "short_name": "SnowCraft",
+  "description": "Безкоштовна браузерна онлайн-гра в сніжки: Оборона фортеці зі сніговим кулеметом, Штурм, Снігова Орда 20×200, P2P дуелі 1 на 1 та глобальний рейтинг.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0a1128",
+  "theme_color": "#0a1128",
+  "lang": "uk",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./og-image.png",
+      "sizes": "1200x630",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

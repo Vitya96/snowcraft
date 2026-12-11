@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset
+  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+>
   <url>
     <loc>https://snow-craft.web.app/</loc>
-    <lastmod>2026-12-06</lastmod>
+    <lastmod>2026-12-11</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://snow-craft.web.app/og-image.png</image:loc>
+      <image:title>SnowCraft — Сніжки Онлайн (Битва сніжками в браузері)</image:title>
+      <image:caption>Зимова браузерна гра в сніжки з обороною фортеці, штурмом, сніговим кулеметом та P2P дуелями 1 на 1.</image:caption>
+    </image:image>
   </url>
 </urlset>
