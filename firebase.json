@@ -58,7 +58,7 @@
     ],
     "rewrites": [
       {
-        "source": "**",
+        "regex": "^/(?!sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|favicon\\.svg$|og-image\\.png$|google[a-z0-9]+\\.html$).*$",
         "destination": "/index.html"
       }
     ]
