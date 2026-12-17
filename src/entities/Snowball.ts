@@ -85,11 +85,11 @@ export class Snowball {
       this.knockback = Math.round(160 + p * 150);
       this.splashRadius = Math.round(34 + p * 26);
     } else if (isGatlingMini) {
-      // Stationary Snow-Gatling mini-snowball (10/sec, low damage)
-      this.damage = 7;
+      // Upgraded Defensive Snow-Gatling mini-snowball (15/sec, 16 HP, knockback + 18px cluster splash!)
+      this.damage = 16;
       this.obstacleDamage = 1;
-      this.knockback = 0;
-      this.splashRadius = 0;
+      this.knockback = 125;
+      this.splashRadius = 18;
     } else if (isSlush) {
       // Triple-click LMB Shotgun Slush Ball
       this.damage = 12;
@@ -110,8 +110,8 @@ export class Snowball {
       this.duration = Math.max(0.32, dist / speedPxPerSec);
       this.maxH = Math.min(210, Math.max(85, dist / 2.4) * (0.76 + Math.min(1, power) * 0.32));
     } else {
-      const speedPxPerSec = isGatlingMini ? 840 : Snowball.BASE_SPEED_PX_PER_SEC; // 13.5 px/frame!
-      this.duration = Math.max(0.14, dist / speedPxPerSec);
+      const speedPxPerSec = isGatlingMini ? 1040 : Snowball.BASE_SPEED_PX_PER_SEC; // High-velocity 1040 px/s gatling!
+      this.duration = Math.max(0.11, dist / speedPxPerSec);
       this.maxH = Math.min(26, dist / 11.0);
     }
   }

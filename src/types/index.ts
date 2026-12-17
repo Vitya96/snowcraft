@@ -21,7 +21,7 @@ export type ObstacleType = 'snowbank' | 'pinetree' | 'wall' | 'rock';
 
 export type GameMode = 'solo' | 'fortress_defense' | 'assault' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
 
-export type BattleSizePreset = 'classic' | 'platoon' | 'horde_swarm' | 'custom';
+export type BattleSizePreset = 'classic' | 'platoon' | 'custom';
 
 export type MatchPhase = 'placement' | 'combat';
 

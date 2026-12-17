@@ -109,15 +109,19 @@ export class Game {
   public movableShields: MovableSledShield[] = [];
   public icePatches: SlipperyIcePatch[] = [];
   public iceBoulders: Array<IceBoulderData & { hitUnitIds: Set<number> }> = [];
+  // Global Hard Unit Cap (60 active living units simultaneously across all modes)
+  public static readonly MAX_GLOBAL_UNITS: number = 60;
+
   // Fortress Defense Wave & Snow Reserve Reinforcement State
   public fortressWave: number = 1;
   private fortressWaveTimer: number = 0;
   public fortressReserveCharge: number = 0;
   private readonly FORTRESS_RESERVE_PER_KILL: number = 18; // ~5-6 knockouts = 100%
   private readonly FORTRESS_MAX_DEFENDERS: number = 10;    // Max living allied defenders
-  private readonly FORTRESS_GLOBAL_UNIT_CAP: number = 60;  // Global battlefield unit cap
+  private readonly FORTRESS_GLOBAL_UNIT_CAP: number = Game.MAX_GLOBAL_UNITS;
   private fortressReserveTooltipTimer: number = 0;
   private fortressGateFlashTimer: number = 0;
+  private turretMicroShake: number = 0;
   private nextBootId: number = 1;
   private nextThermosId: number = 1;
   private nextWallId: number = 1;
@@ -263,6 +267,14 @@ export class Game {
     return MAPS[this.currentMapId] || MAPS[0];
   }
 
+  /** Total active living fighters currently on the battlefield across both teams */
+  public get totalLivingUnits(): number {
+    let count = 0;
+    for (const u of this.playerUnits) if (u.isAlive) count++;
+    for (const u of this.enemyUnits) if (u.isAlive) count++;
+    return count;
+  }
+
   public setMap(mapId: number): void {
     this.currentMapId = mapId;
     if (this.network.isConnected && this.network.isHost) {
@@ -377,12 +389,19 @@ export class Game {
       isGatling
     );
     this.snowballs.push(sb);
-    if (isGatling) this.sound.playGatlingPop();
-    else this.sound.playWhoosh();
-    this.assets.spawnSnowPuff(muzzle.x, muzzle.y, 4, false);
+    if (isGatling) {
+      this.sound.playGatlingPop();
+      if (nest.isPlayerControlled) {
+        this.turretMicroShake = Math.max(this.turretMicroShake, 1.75);
+      }
+    } else {
+      this.sound.playWhoosh();
+    }
+    this.assets.spawnSnowPuff(muzzle.x, muzzle.y, isGatling ? 5 : 4, false);
   }
 
   private spawnTrenchUnit(team: Team, role: AIRole, x: number, y: number): void {
+    if (this.totalLivingUnits >= Game.MAX_GLOBAL_UNITS) return;
     const uid = this.nextUnitId++;
     const u = new Unit(uid, team, x, y);
     u.isBot = true;
@@ -1321,6 +1340,7 @@ export class Game {
     this.fortressReserveCharge = 0;
     this.fortressReserveTooltipTimer = 0;
     this.fortressGateFlashTimer = 0;
+    this.turretMicroShake = 0;
     this.assets.footsteps = [];
     this.assets.snowSplashes = [];
     this.assets.flyingDebris = [];
@@ -1616,11 +1636,12 @@ export class Game {
       g2.isGatlingTurret = true;
       this.machineGunNests = [g1, g2];
 
-      // 4 Defenders inside the fortress (Player + 2 Guards + 1 Medic)
+      // 4 Defenders inside the fortress (Player + Guardian + Smart Auto-Turret Gunner on g2 + Medic)
+      const g2Slot = g2.getGunnerSlot();
       this.playerUnits = [
         new Unit(1, 'player', 240, 224),
         new Unit(2, 'player', 210, 360),
-        new Unit(3, 'player', 240, 496),
+        new Unit(3, 'player', g2Slot.x, g2Slot.y),
         new Unit(4, 'player', 148, 360)
       ];
       this.playerUnits[0].isBot = false;
@@ -1763,7 +1784,7 @@ export class Game {
       this.enemyUnits.forEach((u, i) => {
         u.isBot = !(this.network.isConnected && i === humanGreenIdx);
         u.difficulty = this.difficulty;
-        u.swarmThrowTimer = 0.5 + Math.random() * 2.0; // Prevent simultaneous 200-unit barrage!
+        u.swarmThrowTimer = 0.5 + Math.random() * 2.0; // Stagger large-squad throws to prevent simultaneous barrage!
         if (i !== humanGreenIdx && (i === this.enemyUnits.length - 1 || (enemiesCount >= 10 && i % greenMedicStep === 0))) {
           u.role = 'medic';
         }
@@ -1806,7 +1827,7 @@ export class Game {
   }
 
   /**
-   * Returns active squad sizes based on Battle Size Preset (Classic 3v3, Platoon 10v10, Horde 20v200, Custom 1-50 vs 1-250)
+   * Returns active squad sizes based on Battle Size Preset (Classic 3v3, Platoon 10v10, Custom capped at 60 total units)
    */
   public getSquadCounts(): { allies: number; enemies: number } {
     switch (this.battleSizePreset) {
@@ -1814,20 +1835,22 @@ export class Game {
         return { allies: 3, enemies: 3 };
       case 'platoon':
         return { allies: 10, enemies: 10 };
-      case 'horde_swarm':
-        return { allies: 20, enemies: 200 };
-      case 'custom':
-        return {
-          allies: Math.max(1, Math.min(50, Math.round(this.customAlliesCount))),
-          enemies: Math.max(1, Math.min(250, Math.round(this.customEnemiesCount)))
-        };
+      case 'custom': {
+        const allies = Math.max(1, Math.min(30, Math.round(this.customAlliesCount)));
+        const maxEnemies = Math.max(1, Game.MAX_GLOBAL_UNITS - allies);
+        const enemies = Math.max(1, Math.min(maxEnemies, Math.round(this.customEnemiesCount)));
+        return { allies, enemies };
+      }
     }
   }
 
   public setBattleSize(preset: BattleSizePreset, allies?: number, enemies?: number): void {
     this.battleSizePreset = preset;
-    if (allies !== undefined) this.customAlliesCount = Math.max(1, Math.min(50, Math.round(allies)));
-    if (enemies !== undefined) this.customEnemiesCount = Math.max(1, Math.min(250, Math.round(enemies)));
+    if (allies !== undefined) this.customAlliesCount = Math.max(1, Math.min(30, Math.round(allies)));
+    if (enemies !== undefined) {
+      const maxEnemies = Math.max(1, Game.MAX_GLOBAL_UNITS - this.customAlliesCount);
+      this.customEnemiesCount = Math.max(1, Math.min(maxEnemies, Math.round(enemies)));
+    }
     if (this.mode !== 'solo' && this.mode !== 'team') {
       this.mode = 'solo';
     }
@@ -1835,7 +1858,7 @@ export class Game {
   }
 
   /**
-   * Spawns arbitrary squad counts (1 to 250) in neat staggered multi-column formations without clumping
+   * Spawns squad counts (up to global 60-unit cap) in neat staggered multi-column formations without clumping
    */
   private spawnSquadFormation(team: Team, count: number, startId: number): Unit[] {
     const units: Unit[] = [];
@@ -2268,6 +2291,7 @@ export class Game {
    * Spawns a new horde enemy bot with the given archetype role.
    */
   private spawnHordeBot(role: AIRole): void {
+    if (this.totalLivingUnits >= Game.MAX_GLOBAL_UNITS) return;
     const { x, y } = this.hordeDirector.getSpawnEdgePosition(this.width, this.height);
     const uid = this.nextUnitId++;
     const bot = new Unit(uid, 'enemy', x, y);
@@ -2319,6 +2343,7 @@ export class Game {
    * Spawns a scheduled reinforcement unit on the team's base edge (10s wave tick)
    */
   private spawnDefenseReinforcement(team: Team, role: AIRole, x: number, y: number): void {
+    if (this.totalLivingUnits >= Game.MAX_GLOBAL_UNITS) return;
     const uid = this.nextUnitId++;
     const bot = new Unit(uid, team, x, y);
     bot.isBot = true;
@@ -3029,15 +3054,21 @@ export class Game {
           if (!eu.isAlive || eu === directUnit) continue;
           const d = Math.hypot(eu.x - sb.cx, eu.y - sb.groundY);
           if (d <= radius + eu.radius) {
-            const isHighSplash = sb.splashRadius > 0;
-            const partialDmg = isHighSplash ? 18 : Math.max(4, Math.round(sb.damage * 0.45));
+            const isHighSplash = sb.isHighArc || sb.isMega;
+            const isGatlingSplash = sb.isGatlingMini;
+            const partialDmg = isHighSplash
+              ? 18
+              : isGatlingSplash
+                ? Math.round(sb.damage * 0.55)
+                : Math.max(4, Math.round(sb.damage * 0.45));
             const dx = eu.x - sb.cx;
             const dy = eu.y - sb.groundY;
             const dist = Math.hypot(dx, dy) || 1;
-            const impVx = isHighSplash ? (dx / dist) * 160 : 0;
-            const impVy = isHighSplash ? (dy / dist) * 160 : 0;
+            const pushForce = isHighSplash ? 160 : isGatlingSplash ? 95 : 0;
+            const impVx = pushForce > 0 ? (dx / dist) * pushForce : 0;
+            const impVy = pushForce > 0 ? (dy / dist) * pushForce : 0;
             const splashRes = eu.takeHit(partialDmg, impVx, impVy);
-            eu.splashSlowTimer = Math.max(eu.splashSlowTimer, 0.7); // Near-miss snow splash slowdown!
+            eu.splashSlowTimer = Math.max(eu.splashSlowTimer, isGatlingSplash ? 0.85 : 0.7); // Snow splash slowdown!
             if (sb.ownerTeam === this.getLocalTeam()) this.matchHits++;
             if (splashRes.lostHat) this.assets.spawnFlyingHat(eu.x, eu.y, eu.team, impVx, impVy, eu.role as any);
             if (splashRes.lostBootSide) this.assets.spawnFlyingBoot(eu.x, eu.y, eu.team, splashRes.lostBootSide, impVx, impVy);
@@ -3179,6 +3210,11 @@ export class Game {
             if (sb.isMega || sb.isHighArc) {
               this.sound.playMegaHit();
               this.assets.spawnSnowPuff(sb.cx, sb.groundY, 14, true);
+              applyImpactSplash(sb, u);
+            } else if (sb.isGatlingMini) {
+              u.splashSlowTimer = Math.max(u.splashSlowTimer, 0.75);
+              this.sound.playHit();
+              this.assets.spawnSnowPuff(sb.cx, sb.groundY, 7, false);
               applyImpactSplash(sb, u);
             } else {
               this.sound.playHit();
@@ -3362,7 +3398,10 @@ export class Game {
       // 6c-bis. Close-Combat Mechanics (Shove/Tackle + Snow Face-Wash) & Movable Sled-Shield Pushing
       this.updateCloseCombatAndShields(dt);
 
-      // 6c-ter. Fortress Defense & Assault Turrets (Stationary Snow-Gatling 10/sec + Enemy Waves)
+      // 6c-ter. Fortress Defense & Assault Turrets (Twin-Barrel Snow-Gatling 15/sec + Smart Auto-AI + Waves)
+      if (this.turretMicroShake > 0) {
+        this.turretMicroShake = Math.max(0, this.turretMicroShake - 20 * dt);
+      }
       if (this.mode === 'fortress_defense' || this.mode === 'assault') {
         if (this.activeControlledNest && !this.activeControlledNest.destroyed) {
           this.activeControlledNest.barrelAngle = Math.atan2(
@@ -3401,9 +3440,14 @@ export class Game {
           if (this.fortressWave < 5) {
             this.fortressWaveTimer -= dt;
             if (livingEnemies === 0 || this.fortressWaveTimer <= 0) {
-              this.fortressWave++;
-              this.fortressWaveTimer = 14.0;
-              this.spawnFortressWave(this.fortressWave);
+              if (this.totalLivingUnits >= Game.MAX_GLOBAL_UNITS) {
+                // Global 60-unit cap reached — delay wave spawn until space opens up
+                this.fortressWaveTimer = 1.0;
+              } else {
+                this.fortressWave++;
+                this.fortressWaveTimer = 14.0;
+                this.spawnFortressWave(this.fortressWave);
+              }
             }
           }
         }
@@ -3461,7 +3505,7 @@ export class Game {
         }
       }
 
-      // 6e. Classic 3v3 Reinforcements (disabled in Platoon / Horde 20v200 / large Custom battles!)
+      // 6e. Classic 3v3 Reinforcements (respects global 60-unit hard cap!)
       if (this.mode === 'solo' || this.mode === 'team') {
         const livingPlayers = this.playerUnits.filter(u => u.isAlive).length;
         const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
@@ -3472,7 +3516,7 @@ export class Game {
             this.spawnTimer = 8.0;
             const maxLivingPerTeam = 6;
 
-            if (livingPlayers < maxLivingPerTeam) {
+            if (livingPlayers < maxLivingPerTeam && this.totalLivingUnits < Game.MAX_GLOBAL_UNITS) {
               const spawnY = 120 + Math.random() * 480;
               const uRed = new Unit(this.nextUnitId++, 'player', 72, spawnY);
               uRed.isBot = true;
@@ -3483,7 +3527,7 @@ export class Game {
               this.assets.spawnSnowPuff(uRed.x, uRed.y, 12, false);
             }
 
-            if (livingEnemies < maxLivingPerTeam) {
+            if (livingEnemies < maxLivingPerTeam && this.totalLivingUnits < Game.MAX_GLOBAL_UNITS) {
               const spawnY = 120 + Math.random() * 480;
               const uGreen = new Unit(this.nextUnitId++, 'enemy', this.width - 72, spawnY);
               uGreen.isBot = true;
@@ -3596,7 +3640,10 @@ export class Game {
    * Spawns an attacking enemy wave for Fortress Defense mode (Waves 1-5)
    */
   public spawnFortressWave(waveNum: number): void {
-    const count = 3 + waveNum * 2; // Wave 1: 5, Wave 2: 7, Wave 3: 9, Wave 4: 11, Wave 5: 13
+    const desiredCount = 3 + waveNum * 2; // Wave 1: 5, Wave 2: 7, Wave 3: 9, Wave 4: 11, Wave 5: 13
+    const freeSlots = Math.max(0, Game.MAX_GLOBAL_UNITS - this.totalLivingUnits);
+    const count = Math.min(desiredCount, freeSlots);
+    if (count <= 0) return;
     for (let i = 0; i < count; i++) {
       const y = 80 + ((i + 0.5) / count) * (this.height - 160);
       const x = this.width - 70 - (i % 2) * 34;
@@ -4407,8 +4454,8 @@ export class Game {
     const ctx = this.ctx;
     const map = this.currentMap;
 
-    // Apply Avalanche Rumble Screen Shake
-    const shake = this.avalanche.shakeIntensity;
+    // Apply Avalanche Rumble & Sustained Twin-Barrel Turret Micro-Shake
+    const shake = Math.max(this.avalanche.shakeIntensity, this.turretMicroShake);
     ctx.save();
     if (shake > 0) {
       const sx = (Math.random() - 0.5) * shake * 2;
@@ -4769,7 +4816,7 @@ export class Game {
       if (nest.isGatlingTurret) {
         if (!nest.isOverheated) {
           ctx.fillStyle = '#38bdf8';
-          ctx.fillText(`🔫 СНІГОВИЙ КУЛЕМЕТ: Утримуй ЛКМ (10/с) • Нагрів ${Math.round(nest.heat)}% (ПКМ/G — вихід)`, this.width / 2, 27);
+          ctx.fillText(`🔫 СНІГОВИЙ КУЛЕМЕТ: Утримуй ЛКМ (15/с) • Нагрів ${Math.round(nest.heat)}% (ПКМ/G — вихід)`, this.width / 2, 27);
         } else {
           const cd = nest.overheatTimer.toFixed(1);
           ctx.fillStyle = '#f97316';

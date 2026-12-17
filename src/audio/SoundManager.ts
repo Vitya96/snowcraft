@@ -449,24 +449,38 @@ export class SoundManager {
     }
   }
 
-  /** Crisp rapid pop for Stationary Snow-Gatling (10 shots/sec) */
+  /** Punchy twin-barrel snow-gatling pop (15 shots/sec) */
   public playGatlingPop(): void {
     if (this.isMuted) return;
     this.initCtx();
     if (!this.ctx || !this.masterGain) return;
 
     const now = this.ctx.currentTime;
+    // Crisp high-velocity snap
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(340 + Math.random() * 50, now);
-    osc.frequency.exponentialRampToValueAtTime(110, now + 0.045);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(420 + Math.random() * 65, now);
+    osc.frequency.exponentialRampToValueAtTime(115, now + 0.042);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.046);
     osc.connect(gain);
     gain.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.055);
+    osc.stop(now + 0.05);
+
+    // Subtle punchy pneumatic thump
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(165, now);
+    sub.frequency.exponentialRampToValueAtTime(62, now + 0.045);
+    subGain.gain.setValueAtTime(0.13, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    sub.connect(subGain);
+    subGain.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.055);
   }
 
   /** Heroic winter horn / chime fanfare when Snow Reserve reinforcements arrive */

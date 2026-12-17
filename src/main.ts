@@ -58,7 +58,7 @@ function bootstrapGame(): void {
     });
   }
 
-  // 1b. Battle Size / Horde Mode Selector (Classic 3v3, Platoon 10v10, Horde 20v200, Custom Sliders)
+  // 1b. Battle Size Selector (Classic 3v3, Platoon 10v10, Custom up to 60 active units)
   const battleSizeSelect = document.getElementById('battleSizeSelect') as HTMLSelectElement | null;
   const customSquadBar = document.getElementById('customSquadBar');
   const alliesSlider = document.getElementById('alliesCountSlider') as HTMLInputElement | null;
@@ -76,7 +76,7 @@ function bootstrapGame(): void {
       }
       if (preset === 'custom') {
         const a = parseInt(alliesSlider?.value || '10', 10) || 10;
-        const e = parseInt(enemiesSlider?.value || '30', 10) || 30;
+        const e = parseInt(enemiesSlider?.value || '15', 10) || 15;
         game.setBattleSize('custom', a, e);
       } else {
         game.setBattleSize(preset);
@@ -97,7 +97,7 @@ function bootstrapGame(): void {
   if (btnApplyCustomSquad) {
     btnApplyCustomSquad.addEventListener('click', () => {
       const a = parseInt(alliesSlider?.value || '10', 10) || 10;
-      const e = parseInt(enemiesSlider?.value || '30', 10) || 30;
+      const e = parseInt(enemiesSlider?.value || '15', 10) || 15;
       game.setBattleSize('custom', a, e);
     });
   }

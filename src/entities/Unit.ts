@@ -96,7 +96,7 @@ export class Unit {
   public legInjuryTimer: number = 0;
   public armInjuryTimer: number = 0;
 
-  // Staggered Swarm AI throw timer (0.5-2.0s jitter for 20v200 battles)
+  // Staggered Swarm AI throw timer (0.5-2.0s jitter for large battles)
   public swarmThrowTimer: number = 0.5 + Math.random() * 1.8;
 
   // Corpse persistence (horde mode)

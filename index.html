@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="google-site-verification" content="DjzT68zo1wpghVXKc45ECpd9uhuUpBUcYaLm_aEZl3c" />
   <title>Сніжки Онлайн — Грати в Битву Сніжками (SnowCraft / Snowball Fight)</title>
-  <meta name="description" content="Грайте в Сніжки онлайн безкоштовно прямо в браузері на ПК і телефоні! Оборона фортеці зі сніговим кулеметом, Штурм, Снігова Орда 20×200, P2P дуель 1 на 1 з друзями та глобальний рейтинг." />
+  <meta name="description" content="Грайте в Сніжки онлайн безкоштовно прямо в браузері на ПК і телефоні! Оборона фортеці зі сніговим кулеметом, Штурм, Тактичний взвод 10×10, P2P дуель 1 на 1 з друзями та глобальний рейтинг." />
   <meta name="keywords" content="сніжки онлайн, гра сніжки, битва в сніжки, сніжки браузерна гра, сніжки грати з друзями, snowcraft, snowcraft online, snowball fight, play snowball fight online, io games winter, снежки онлайн, игра снежки, играть в снежки онлайн, снежки мультиплеер, зимние мини игры, браузерні ігри онлайн, зимові ігри, сніжки 2 гравці, оборона фортеці сніжки" />
   <meta name="author" content="Viktor (Vitya Games)" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
@@ -29,7 +29,7 @@
   <meta property="og:locale:alternate" content="en_US" />
   <meta property="og:site_name" content="SnowCraft — Сніжки Онлайн" />
   <meta property="og:title" content="Сніжки Онлайн — Весела Битва Сніжками (SnowCraft)" />
-  <meta property="og:description" content="Безкоштовна браузерна онлайн-гра в сніжки: Оборона фортеці зі сніговим кулеметом, Штурм, Орда 20×200, P2P дуель 1 на 1 та глобальний рейтинг!" />
+  <meta property="og:description" content="Безкоштовна браузерна онлайн-гра в сніжки: Оборона фортеці зі сніговим кулеметом, Штурм, Взвод 10×10, P2P дуель 1 на 1 та глобальний рейтинг!" />
   <meta property="og:url" content="https://snow-craft.web.app/" />
   <meta property="og:image" content="https://snow-craft.web.app/og-image.png" />
   <meta property="og:image:secure_url" content="https://snow-craft.web.app/og-image.png" />
@@ -52,7 +52,7 @@
     "@type": "VideoGame",
     "name": "Сніжки Онлайн (SnowCraft — Snowball Fight)",
     "alternateName": ["SnowCraft Online", "Сніжки Онлайн", "Снежки Онлайн", "Snowball Fight"],
-    "description": "Безкоштовна браузерна онлайн-гра в сніжки з Обороною фортеці та сніговим кулеметом, Штурмом, Сніговою ордою 20×200, мультиплеєром 1 на 1, медиками, катапультами, щитами та глобальною таблицею рекордів.",
+    "description": "Безкоштовна браузерна онлайн-гра в сніжки з Обороною фортеці та сніговим кулеметом, Штурмом, тактичними боями до 60 бійців, мультиплеєром 1 на 1, медиками, катапультами, щитами та глобальною таблицею рекордів.",
     "url": "https://snow-craft.web.app/",
     "image": "https://snow-craft.web.app/og-image.png",
     "screenshot": "https://snow-craft.web.app/og-image.png",
@@ -213,8 +213,7 @@
             <select id="battleSizeSelect" class="ui-select battle-size-select" title="Режим битви (масштаб загонів)">
               <option value="classic" selected>⚔️ Класичний (3 vs 3)</option>
               <option value="platoon">🪖 Тактичний взвод (10 vs 10)</option>
-              <option value="horde_swarm">🌊 Снігова орда (20 vs 200)</option>
-              <option value="custom">⚙️ Кастомний (1–50 vs 1–250)</option>
+              <option value="custom">⚙️ Кастомний (до 60 бійців)</option>
             </select>
           </span>
 
@@ -280,13 +279,13 @@
       <div id="customSquadBar" class="custom-squad-bar hidden">
         <label class="squad-slider-group">
           <span>🔴 Союзники:</span>
-          <input type="range" id="alliesCountSlider" min="1" max="50" value="10" />
+          <input type="range" id="alliesCountSlider" min="1" max="30" value="10" />
           <b id="alliesCountVal">10</b>
         </label>
         <label class="squad-slider-group">
           <span>🟢 Вороги:</span>
-          <input type="range" id="enemiesCountSlider" min="1" max="250" value="30" />
-          <b id="enemiesCountVal">30</b>
+          <input type="range" id="enemiesCountSlider" min="1" max="30" value="15" />
+          <b id="enemiesCountVal">15</b>
         </label>
         <button id="btnApplyCustomSquad" class="ui-btn primary-btn snow-cap-btn">🚀 Почати бій</button>
       </div>
@@ -540,7 +539,7 @@
           <p>
             <strong>Поштовх (F або зіткнення &lt; 25px):</strong> відкидає ворога на 60px; удар об снігову стіну чи перешкоду оглушує на 0.8с!<br />
             <strong>Умивання снігом (&lt; 20px):</strong> підкрадись упритул — 1с захоплення засліплює ворога інеєм на 2с.<br />
-            <strong>🏰 Оборона фортеці:</strong> відбивай 5 хвиль ворогів за допомогою стаціонарного <strong>Снігового кулемета</strong> (<b>G</b> або клік по турелі, 10 сніжок/с, стеж за перегрівом) та <strong>Снігового резерву</strong> (<b>R</b> на 100% — викликає 2 стрільців + 1 медика з тилових воріт).<br />
+            <strong>🏰 Оборона фортеці:</strong> відбивай 5 хвиль ворогів за допомогою спареного <strong>Снігового кулемета</strong> (<b>G</b> або клік по турелі — 15 сніжок/с, відкидання та сплеш, 6с безперервного вогню, розумний авто-вогонь) та <strong>Снігового резерву</strong> (<b>R</b> на 100% — викликає 2 стрільців + 1 медика з тилових воріт).<br />
             <strong>⚔️ Штурм:</strong> проривай ворожі бункери, штовхаючи перед собою пересувні <strong>щити-санчата</strong>!
           </p>
         </section>
@@ -551,7 +550,7 @@
             <strong>🦶 Пошкодження ноги (4с):</strong> швидкість руху падає на 60%, боєць кульгає.<br />
             <strong>❄️ Пошкодження руки (3.5с):</strong> боєць не може кидати сніжки, безпомічно розмахує руками.<br />
             <strong>☕ Лікування:</strong> базове багаття або термос Медика миттєво виліковують будь-які травми!<br />
-            <strong>🌊 Масштаб битви:</strong> обирай 3×3, Взвод 10×10, Снігову орду 20×200 або Кастомні слайдери у верхньому меню.
+            <strong>⚔️ Масштаб битви:</strong> обирай 3×3, Взвод 10×10 або Кастомні слайдери (до 60 активних бійців на полі) у верхньому меню.
           </p>
         </section>
       </div>
@@ -583,7 +582,7 @@
   <noscript>
     <main style="max-width:720px;margin:24px auto;padding:20px;color:#e0f2fe;background:#0f172a;border-radius:12px;font-family:sans-serif;">
       <h2>SnowCraft — Сніжки Онлайн (Битва сніжками в браузері)</h2>
-      <p>Для запуску гри SnowCraft увімкніть JavaScript у браузері. Доступні режими: Класичний бій, Оборона фортеці зі сніговим кулеметом, Штурм із пересувними щитами-санчатами, Снігова Орда 20×200, Окопна війна, P2P дуель 1 на 1 та глобальна таблиця рекордів.</p>
+      <p>Для запуску гри SnowCraft увімкніть JavaScript у браузері. Доступні режими: Класичний бій, Оборона фортеці зі сніговим кулеметом, Штурм із пересувними щитами-санчатами, Тактичний взвод 10×10, Окопна війна, P2P дуель 1 на 1 та глобальна таблиця рекордів.</p>
     </main>
   </noscript>
 

@@ -2688,6 +2688,7 @@ export class AssetManager {
       heat?: number;
       maxHeat?: number;
       isGatlingTurret?: boolean;
+      barrelToggle?: number;
       muzzleFlashTimer: number;
       mannedBy: any;
     },
@@ -2770,59 +2771,102 @@ export class AssetManager {
     ctx.fillStyle = primaryColor;
     ctx.fillRect(-3, -5, 4.5, 10);
 
-    // Barrel cooling shroud
-    ctx.fillStyle = '#475569';
-    ctx.beginPath();
-    ctx.roundRect(10, -3.5, 15, 7, 2);
-    ctx.fill();
-    ctx.stroke();
+    // Barrel cooling shroud (crisp twin parallel barrels for Snow-Gatling!)
+    if (nest.isGatlingTurret) {
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.4;
+      // Upper barrel
+      ctx.beginPath();
+      ctx.roundRect(9, -6.2, 18, 4.4, 1.8);
+      ctx.fill();
+      ctx.stroke();
+      // Lower barrel
+      ctx.beginPath();
+      ctx.roundRect(9, 1.8, 18, 4.4, 1.8);
+      ctx.fill();
+      ctx.stroke();
+      // Frosty steel barrel clamps
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(15, -6.5, 2.6, 13);
+      ctx.fillRect(22, -6.5, 2.2, 13);
+    } else {
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.roundRect(10, -3.5, 15, 7, 2);
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Cozy snowball hopper on top
     ctx.fillStyle = '#FFFFFF';
     ctx.strokeStyle = '#97BBD6';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(-1, -7, 4.5, 0, Math.PI * 2);
+    ctx.arc(-1, -7.5, 4.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Muzzle Puff / Flash
+    // Twin-Barrel Alternating Crisp Muzzle Flash
     if (nest.muzzleFlashTimer > 0) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      const flashY = nest.isGatlingTurret ? (nest.barrelToggle ?? 1) * 4.0 : 0;
+      const flashX = nest.isGatlingTurret ? 29 : 27;
+      // Outer icy-white blast cone
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.94)';
       ctx.beginPath();
-      ctx.arc(27, 0, 7.5, 0, Math.PI * 2);
+      ctx.moveTo(flashX - 2, flashY);
+      ctx.lineTo(flashX + 12, flashY - 5.5);
+      ctx.lineTo(flashX + 9, flashY);
+      ctx.lineTo(flashX + 12, flashY + 5.5);
+      ctx.closePath();
       ctx.fill();
+      // Crisp bright golden star core
       ctx.fillStyle = '#fde047';
       ctx.beginPath();
-      ctx.arc(26, 0, 3.8, 0, Math.PI * 2);
+      ctx.arc(flashX + 2, flashY, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(flashX + 1.5, flashY, 2.1, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
 
-    // 5. Overheat Steam Puffs & Snow-Gatling Heat Meter
+    // 5. Overheat Steam Puffs & Clear Snow-Gatling Heat Gauge
     if (nest.isOverheated) {
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
       ctx.beginPath();
-      ctx.arc(-4, -14, 5, 0, Math.PI * 2);
-      ctx.arc(4, -19, 6.5, 0, Math.PI * 2);
+      ctx.arc(-4, -15, 5.5, 0, Math.PI * 2);
+      ctx.arc(4, -20, 7, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
     if ((nest.heat ?? 0) > 1 || nest.isGatlingTurret) {
       const heatRatio = Math.max(0, Math.min(1, (nest.heat ?? 0) / (nest.maxHeat || 100)));
-      const hW = 34;
-      const hH = 5;
-      ctx.fillStyle = 'rgba(15, 28, 48, 0.72)';
+      const hW = 40;
+      const hH = 6;
+      const gx = -hW / 2;
+      const gy = -39;
+      ctx.fillStyle = 'rgba(10, 22, 44, 0.82)';
+      ctx.strokeStyle = nest.isOverheated ? '#f87171' : 'rgba(148, 210, 255, 0.65)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.roundRect(-hW / 2 - 1, -37, hW + 2, hH + 2, 2.5);
+      ctx.roundRect(gx - 1.5, gy - 1.5, hW + 3, hH + 3, 3.5);
       ctx.fill();
+      ctx.stroke();
       if (heatRatio > 0.01) {
-        ctx.fillStyle = nest.isOverheated || heatRatio > 0.78 ? '#ef4444' : heatRatio > 0.45 ? '#f59e0b' : '#38bdf8';
+        ctx.fillStyle = nest.isOverheated || heatRatio > 0.8 ? '#ef4444' : heatRatio > 0.5 ? '#f59e0b' : '#38bdf8';
         ctx.beginPath();
-        ctx.roundRect(-hW / 2, -36, hW * heatRatio, hH, 2);
+        ctx.roundRect(gx, gy, hW * heatRatio, hH, 2.2);
         ctx.fill();
+      }
+      if (nest.isOverheated) {
+        ctx.font = 'bold 9px "Segoe UI", sans-serif';
+        ctx.fillStyle = '#fca5a5';
+        ctx.textAlign = 'center';
+        ctx.fillText('♨️', 0, gy - 4);
       }
     }
 
