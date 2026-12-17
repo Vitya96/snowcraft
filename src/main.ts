@@ -637,6 +637,7 @@ function initMobileTouchControls(game: Game): void {
   const btnWall = document.getElementById('touchWallBtn');
   const btnBoulder = document.getElementById('touchBoulderBtn');
   const btnIce = document.getElementById('touchIceBtn');
+  const btnReserve = document.getElementById('touchReserveBtn');
 
   if (!overlay) return;
 
@@ -860,6 +861,13 @@ function initMobileTouchControls(game: Game): void {
   bindTapAbility(btnWall, () => game.input.onBuildWall?.());
   bindTapAbility(btnBoulder, () => game.input.onIceBoulder?.());
   bindTapAbility(btnIce, () => game.input.onIcePatch?.());
+  bindTapAbility(btnReserve, () => game.input.onCallReserve?.());
+  if (btnReserve) {
+    btnReserve.addEventListener('click', (e) => {
+      e.preventDefault();
+      game.input.onCallReserve?.();
+    });
+  }
 }
 
 if (document.readyState === 'loading') {

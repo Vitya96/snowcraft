@@ -109,9 +109,15 @@ export class Game {
   public movableShields: MovableSledShield[] = [];
   public icePatches: SlipperyIcePatch[] = [];
   public iceBoulders: Array<IceBoulderData & { hitUnitIds: Set<number> }> = [];
-  // Fortress Defense Wave State
+  // Fortress Defense Wave & Snow Reserve Reinforcement State
   public fortressWave: number = 1;
   private fortressWaveTimer: number = 0;
+  public fortressReserveCharge: number = 0;
+  private readonly FORTRESS_RESERVE_PER_KILL: number = 18; // ~5-6 knockouts = 100%
+  private readonly FORTRESS_MAX_DEFENDERS: number = 10;    // Max living allied defenders
+  private readonly FORTRESS_GLOBAL_UNIT_CAP: number = 60;  // Global battlefield unit cap
+  private fortressReserveTooltipTimer: number = 0;
+  private fortressGateFlashTimer: number = 0;
   private nextBootId: number = 1;
   private nextThermosId: number = 1;
   private nextWallId: number = 1;
@@ -176,6 +182,14 @@ export class Game {
   private trenchTimerEl: HTMLElement | null;
   private trenchSuddenDeathEl: HTMLElement | null;
   private btnMGControlEl: HTMLElement | null;
+  // Fortress Defense Snow Reserve HUD & Mobile Touch Button
+  private fortressReserveWrapEl: HTMLElement | null;
+  private btnFortressReserveEl: HTMLElement | null;
+  private fortressReserveFillEl: HTMLElement | null;
+  private fortressReserveLabelEl: HTMLElement | null;
+  private fortressReserveTooltipEl: HTMLElement | null;
+  private touchReserveBtnEl: HTMLElement | null;
+  private touchReserveLblEl: HTMLElement | null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -215,10 +229,23 @@ export class Game {
     this.trenchTimerEl = document.getElementById('trenchTimer');
     this.trenchSuddenDeathEl = document.getElementById('trenchSuddenDeath');
     this.btnMGControlEl = document.getElementById('btnMGControl');
+    this.fortressReserveWrapEl = document.getElementById('fortressReserveWrap');
+    this.btnFortressReserveEl = document.getElementById('btnFortressReserve');
+    this.fortressReserveFillEl = document.getElementById('fortressReserveFill');
+    this.fortressReserveLabelEl = document.getElementById('fortressReserveLabel');
+    this.fortressReserveTooltipEl = document.getElementById('fortressReserveTooltip');
+    this.touchReserveBtnEl = document.getElementById('touchReserveBtn');
+    this.touchReserveLblEl = document.getElementById('touchReserveLbl');
 
     if (this.btnMGControlEl) {
       this.btnMGControlEl.addEventListener('click', () => {
         this.togglePlayerMGControl();
+      });
+    }
+
+    if (this.btnFortressReserveEl) {
+      this.btnFortressReserveEl.addEventListener('click', () => {
+        this.callFortressReinforcements();
       });
     }
 
@@ -604,6 +631,10 @@ export class Game {
       if (this.machineGunNests.some(n => n.team === 'player' && !n.destroyed)) {
         this.togglePlayerMGControl();
       }
+    };
+
+    this.input.onCallReserve = () => {
+      this.callFortressReinforcements();
     };
 
     this.input.onBuildWall = () => {
@@ -1287,6 +1318,9 @@ export class Game {
     this.activeControlledNest = null;
     this.fortressWave = 1;
     this.fortressWaveTimer = 14.0;
+    this.fortressReserveCharge = 0;
+    this.fortressReserveTooltipTimer = 0;
+    this.fortressGateFlashTimer = 0;
     this.assets.footsteps = [];
     this.assets.snowSplashes = [];
     this.assets.flyingDebris = [];
@@ -3357,6 +3391,12 @@ export class Game {
 
         // Fortress Defense escalating enemy waves (5 waves total; surviving all wins!)
         if (this.mode === 'fortress_defense') {
+          if (this.fortressReserveTooltipTimer > 0) {
+            this.fortressReserveTooltipTimer = Math.max(0, this.fortressReserveTooltipTimer - dt);
+          }
+          if (this.fortressGateFlashTimer > 0) {
+            this.fortressGateFlashTimer = Math.max(0, this.fortressGateFlashTimer - dt);
+          }
           const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
           if (this.fortressWave < 5) {
             this.fortressWaveTimer -= dt;
@@ -3571,6 +3611,112 @@ export class Game {
   }
 
   /**
+   * Snow Reserve (Сніговий резерв) Call-in Action [R / HUD Button / Mobile Touch Button]
+   * At 100% charge, spawns a rapid-response squad (2 Riflemen + 1 Medic) from the fortress back gate,
+   * respecting allied defender cap (10) and global unit cap (60).
+   */
+  public callFortressReinforcements(): boolean {
+    if (this.mode !== 'fortress_defense' || this.isGameOver || this.isPaused || this.matchPhase !== 'combat') {
+      return false;
+    }
+    if (this.fortressReserveCharge < 100) {
+      return false;
+    }
+
+    const livingAllies = this.playerUnits.filter(u => u.isAlive).length;
+    const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
+    const availableAllySlots = this.FORTRESS_MAX_DEFENDERS - livingAllies;
+    const availableGlobalSlots = this.FORTRESS_GLOBAL_UNIT_CAP - (livingAllies + livingEnemies);
+    const spawnSlots = Math.min(3, availableAllySlots, availableGlobalSlots);
+
+    if (spawnSlots <= 0) {
+      // Keep reserve at 100% and alert the player with a brief tooltip
+      this.fortressReserveCharge = 100;
+      this.fortressReserveTooltipTimer = 2.6;
+      this.input.selectedUnit?.say('⚠️ Макс. загін на полі', 1.8);
+      this.updateHUD();
+      return false;
+    }
+
+    // Consume full charge and trigger fortress back-gate spawn flash + fanfare!
+    this.fortressReserveCharge = 0;
+    this.fortressReserveTooltipTimer = 0;
+    this.fortressGateFlashTimer = 0.95;
+    this.sound.playReinforcementCall();
+
+    const gateX = 72;
+    const spawnYs = [295, 425, 360];
+    const squadRoles: Array<'rifleman' | 'medic'> = ['rifleman', 'rifleman', 'medic'];
+
+    // Find breaching attackers near fortress OR open parapet cover slots behind snow barriers
+    const breachingAttackers = this.enemyUnits
+      .filter(e => e.isAlive && e.x < 520)
+      .sort((a, b) => a.x - b.x);
+
+    const parapetCovers = [
+      { x: 268, y: 132 },
+      { x: 268, y: 360 },
+      { x: 268, y: 586 },
+      { x: 242, y: 245 },
+      { x: 242, y: 475 }
+    ];
+
+    const usedCoverIndices = new Set<number>();
+    const pickOpenCover = (): { x: number; y: number } => {
+      let bestIdx = 0;
+      let bestMinDist = -1;
+      for (let idx = 0; idx < parapetCovers.length; idx++) {
+        if (usedCoverIndices.has(idx)) continue;
+        const spot = parapetCovers[idx];
+        let nearestAlly = 9999;
+        for (const a of this.playerUnits) {
+          if (!a.isAlive) continue;
+          const d = Math.hypot(a.x - spot.x, a.y - spot.y);
+          if (d < nearestAlly) nearestAlly = d;
+        }
+        if (nearestAlly > bestMinDist) {
+          bestMinDist = nearestAlly;
+          bestIdx = idx;
+        }
+      }
+      usedCoverIndices.add(bestIdx);
+      return parapetCovers[bestIdx];
+    };
+
+    for (let i = 0; i < spawnSlots; i++) {
+      const role = squadRoles[i];
+      const sy = spawnYs[i];
+      const u = new Unit(this.nextUnitId++, 'player', gateX, sy);
+      u.isBot = true;
+      u.difficulty = this.difficulty;
+      u.role = role;
+
+      if (role === 'medic') {
+        // Medic rallies behind central rampart to patch up frontline defenders
+        u.moveTo(212, 360);
+      } else if (breachingAttackers.length > 0) {
+        // Riflemen intercept attackers nearing the fortress / capture zone
+        const threat = breachingAttackers[i % breachingAttackers.length];
+        u.moveTo(Math.max(180, Math.min(360, threat.x - 75)), threat.y);
+      } else {
+        // Otherwise advance into open parapet cover positions
+        const cover = pickOpenCover();
+        u.moveTo(cover.x, cover.y);
+      }
+
+      if (i === 0) {
+        u.say('⭐ Підкріплення прибуло!', 1.8);
+      }
+
+      this.playerUnits.push(u);
+      this.assets.spawnSnowPuff(gateX + 8, sy, 14, true);
+    }
+
+    this.updateHUD();
+    return true;
+  }
+
+  /**
    * Close-Combat Mechanics:
    * - Snow Face-Wash (< 20px point-blank / sneak): 1.0s takedown scrub -> 2.0s frost blindness!
    * - Shove / Tackle (F key <= 48px or auto-run < 25px): 60px knockback + 0.8s stun if slammed into wall/obstacle!
@@ -3766,6 +3912,16 @@ export class Game {
 
     if (this.mode === 'horde' && u.team === 'enemy') {
       this.hordeDirector.incrementScore();
+    }
+
+    // Fortress Defense: Snow Reserve charges +18% per knocked-out attacker (~5-6 kills = 100%)
+    if (this.mode === 'fortress_defense' && u.team === 'enemy') {
+      const prevCharge = this.fortressReserveCharge;
+      this.fortressReserveCharge = Math.min(100, this.fortressReserveCharge + this.FORTRESS_RESERVE_PER_KILL);
+      if (prevCharge < 100 && this.fortressReserveCharge >= 100) {
+        this.sound.playPowerUp();
+        this.input.selectedUnit?.say('⭐ Резерв 100%! [R]', 2.0);
+      }
     }
 
     // Auto-switch control to another living ally if player-controlled unit was knocked out
@@ -4160,6 +4316,37 @@ export class Game {
         abThermos.classList.toggle('cd-ab', sel.thermosCooldown > 0);
       }
     }
+    // Update Fortress Defense Snow Reserve HUD Bar & Mobile Touch Button
+    const showReserve = this.mode === 'fortress_defense';
+    if (this.fortressReserveWrapEl) {
+      this.fortressReserveWrapEl.classList.toggle('hidden', !showReserve);
+    }
+    if (this.touchReserveBtnEl) {
+      this.touchReserveBtnEl.classList.toggle('hidden', !showReserve);
+    }
+    if (showReserve) {
+      const pct = Math.max(0, Math.min(100, Math.round(this.fortressReserveCharge)));
+      const isReady = pct >= 100;
+      if (this.fortressReserveFillEl) {
+        this.fortressReserveFillEl.style.width = `${pct}%`;
+      }
+      if (this.fortressReserveLabelEl) {
+        this.fortressReserveLabelEl.textContent = isReady ? '⭐ [R] Підкріплення!' : `⭐ Резерв: ${pct}%`;
+      }
+      if (this.btnFortressReserveEl) {
+        this.btnFortressReserveEl.classList.toggle('ready', isReady);
+      }
+      if (this.fortressReserveTooltipEl) {
+        this.fortressReserveTooltipEl.classList.toggle('hidden', this.fortressReserveTooltipTimer <= 0);
+      }
+      if (this.touchReserveBtnEl) {
+        this.touchReserveBtnEl.classList.toggle('ready', isReady);
+      }
+      if (this.touchReserveLblEl) {
+        this.touchReserveLblEl.textContent = isReady ? 'Резерв!' : `${pct}%`;
+      }
+    }
+
     this.syncPauseUI();
   }
 
@@ -4602,6 +4789,30 @@ export class Game {
 
     // 8. Snow Particles & Explosion Puffs
     this.assets.drawParticles(ctx);
+
+    // 8a. Fortress Defense Back-Gate Reinforcement Spawn Flash
+    if (this.mode === 'fortress_defense' && this.fortressGateFlashTimer > 0) {
+      const progress = 1 - this.fortressGateFlashTimer / 0.95;
+      const alpha = Math.max(0, 1 - progress);
+      const gx = 72;
+      const gy = 360;
+      ctx.save();
+      const grad = ctx.createRadialGradient(gx, gy, 10, gx, gy, 54 + progress * 95);
+      grad.addColorStop(0, `rgba(253, 224, 71, ${(alpha * 0.72).toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(56, 189, 248, ${(alpha * 0.42).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 54 + progress * 95, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(254, 240, 138, ${(alpha * 0.92).toFixed(3)})`;
+      ctx.lineWidth = 3 * (1 - progress * 0.5);
+      ctx.beginPath();
+      ctx.arc(gx, gy, 24 + progress * 86, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 8b. Interactive Hazard: Giant Rolling Snowball & Warning Banner
     if (this.avalanche.state === 'warning') {

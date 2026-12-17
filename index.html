@@ -255,6 +255,13 @@
           <div id="trenchHUD" class="mode-extra-hud hidden">
             <span class="hidden"><b id="trenchRedTickets">75</b><b id="trenchTimer">00:08</b><b id="trenchGreenTickets">75</b></span>
             <span id="trenchSuddenDeath" class="sudden-death-badge hidden">⚠️ SUDDEN DEATH</span>
+            <div id="fortressReserveWrap" class="reserve-hud-wrap hidden">
+              <button id="btnFortressReserve" class="reserve-hud-btn" type="button" title="Сніговий резерв: нокаутуй ворогів до 100%, щоб викликати підкріплення (2 стрільці + 1 медик) клавішею R">
+                <span class="reserve-fill" id="fortressReserveFill"></span>
+                <span class="reserve-label" id="fortressReserveLabel">⭐ Резерв: 0%</span>
+              </button>
+              <span id="fortressReserveTooltip" class="reserve-cap-tooltip hidden">Макс. загін на полі</span>
+            </div>
             <button id="btnMGControl" class="ui-btn primary-btn">🔫 Кулемет</button>
           </div>
 
@@ -399,6 +406,10 @@
     <!-- Bottom-Right: Ergonomic Action Touch Buttons -->
     <div class="touch-actions-cluster">
       <div class="touch-secondary-arc">
+        <button id="touchReserveBtn" class="touch-btn touch-btn-sm touch-reserve-btn hidden" type="button" aria-label="Викликати підкріплення">
+          <span class="t-icon">⭐</span>
+          <span class="t-lbl" id="touchReserveLbl">0%</span>
+        </button>
         <button id="touchWallBtn" class="touch-btn touch-btn-sm" type="button" aria-label="Снігова стіна">
           <span class="t-icon">🧱</span>
           <span class="t-lbl">Стіна</span>
@@ -529,7 +540,7 @@
           <p>
             <strong>Поштовх (F або зіткнення &lt; 25px):</strong> відкидає ворога на 60px; удар об снігову стіну чи перешкоду оглушує на 0.8с!<br />
             <strong>Умивання снігом (&lt; 20px):</strong> підкрадись упритул — 1с захоплення засліплює ворога інеєм на 2с.<br />
-            <strong>🏰 Оборона фортеці:</strong> відбивай 5 хвиль ворогів за допомогою стаціонарного <strong>Снігового кулемета</strong> (<b>G</b> або клік по турелі, 10 сніжок/с, стеж за перегрівом).<br />
+            <strong>🏰 Оборона фортеці:</strong> відбивай 5 хвиль ворогів за допомогою стаціонарного <strong>Снігового кулемета</strong> (<b>G</b> або клік по турелі, 10 сніжок/с, стеж за перегрівом) та <strong>Снігового резерву</strong> (<b>R</b> на 100% — викликає 2 стрільців + 1 медика з тилових воріт).<br />
             <strong>⚔️ Штурм:</strong> проривай ворожі бункери, штовхаючи перед собою пересувні <strong>щити-санчата</strong>!
           </p>
         </section>

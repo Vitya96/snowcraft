@@ -42,6 +42,7 @@ export class InputHandler {
   public onReleaseThrow?: (unit: Unit) => void;
   public onTogglePause?: () => void;
   public onToggleTurret?: () => void;
+  public onCallReserve?: () => void;
 
   // Tactical Ability Callbacks
   public onBuildWall?: () => void;
@@ -155,6 +156,9 @@ export class InputHandler {
       } else if (code === 'KeyG') {
         e.preventDefault();
         this.onToggleTurret?.();
+      } else if (code === 'KeyR') {
+        e.preventDefault();
+        this.onCallReserve?.();
       }
     });
 
