@@ -4402,8 +4402,25 @@ export class Game {
     if (dSelect) dSelect.value = this.difficulty;
     const mSelect = document.getElementById('modeSelect') as HTMLSelectElement | null;
     if (mSelect) mSelect.value = this.mode;
+    const bSelect = document.getElementById('battleSizeSelect') as HTMLSelectElement | null;
+    if (bSelect) bSelect.value = this.battleSizePreset;
     const mapSelect = document.getElementById('mapSelect') as HTMLSelectElement | null;
     if (mapSelect) mapSelect.value = this.currentMapId.toString();
+
+    const customBar = document.getElementById('customSquadBar');
+    const isCustomActive = (this.mode === 'solo' || this.mode === 'team') && this.battleSizePreset === 'custom';
+    if (customBar) {
+      customBar.classList.toggle('hidden', !isCustomActive);
+    }
+
+    // Sync active highlight across the 5 Mode Selection Cards
+    const activeCardKey = isCustomActive ? 'custom' : this.mode;
+    const cards = document.querySelectorAll<HTMLButtonElement>('.mode-card[data-card-mode]');
+    cards.forEach((card) => {
+      const isActive = card.dataset.cardMode === activeCardKey;
+      card.classList.toggle('active', isActive);
+      card.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
   }
 
   private updateNetworkBadge(text: string): void {

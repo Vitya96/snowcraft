@@ -224,15 +224,17 @@
           </select>
 
           <select id="modeSelect" class="ui-select" title="Режим гри">
-            <option value="solo" selected>❄️ Класичний бій (Skirmish)</option>
-            <option value="fortress_defense">🏰 Оборона фортеці (Defense)</option>
-            <option value="assault">⚔️ Штурм (Assault)</option>
+            <option value="solo" selected>❄️ Класичний бій</option>
+            <option value="fortress_defense">🏰 Оборона фортеці</option>
+            <option value="assault">⚔️ Штурм фортеці</option>
+            <option value="defense_line">💣 Лінія оборони (10×10)</option>
             <option value="duel">🤝 1 vs 1 Duel (P2P)</option>
             <option value="team">👥 Team with Bots (P2P)</option>
             <option value="horde">🌊 Endless Horde</option>
-            <option value="defense_line">💣 Defense Line (10v10)</option>
             <option value="trench_warfare">🪖 Trench Warfare (Окопи)</option>
           </select>
+
+          <button id="btnToggleModeCards" class="ui-btn mode-cards-toggle-btn" type="button" aria-expanded="true" title="Показати або згорнути картки вибору режиму">🎮 Режими ▴</button>
 
           <select id="mapSelect" class="ui-select" title="Карта">
             <option value="0" selected>🌲 Snowy Meadow</option>
@@ -275,7 +277,52 @@
         </div>
       </header>
 
-      <!-- Custom Squad Size Sliders (Shown Only When 'Кастомний' Battle Size Is Active) -->
+      <!-- Interactive Mode Selection Cards (Clear Ukrainian Titles, Subtitles & Objective Badges) -->
+      <section id="modeCardsPanel" class="mode-cards-panel" aria-label="Вибір режиму гри">
+        <div class="mode-cards-grid">
+          <button type="button" class="mode-card" data-card-mode="fortress_defense" aria-pressed="false">
+            <div class="mode-card-head">
+              <span class="mode-card-title">🏰 Оборона фортеці</span>
+            </div>
+            <p class="mode-card-sub">Захищай генерала та прапор від хвиль ворогів. Маєш потужний кулемет і виклик підкріплення на [R].</p>
+            <span class="mode-card-badge badge-defense">🛡️ Втримай фортецю</span>
+          </button>
+
+          <button type="button" class="mode-card" data-card-mode="assault" aria-pressed="false">
+            <div class="mode-card-head">
+              <span class="mode-card-title">⚔️ Штурм фортеці</span>
+            </div>
+            <p class="mode-card-sub">Веди велику армію проти ворожих турелей і снігових валунів. Прорви оборону!</p>
+            <span class="mode-card-badge badge-assault">🚩 Знищ генерала / захопи прапор</span>
+          </button>
+
+          <button type="button" class="mode-card" data-card-mode="defense_line" aria-pressed="false">
+            <div class="mode-card-head">
+              <span class="mode-card-title">💣 Лінія оборони</span>
+            </div>
+            <p class="mode-card-sub">Бій 10 на 10 зі сніговими гарматами на базах. Підкріплення кожні 10 секунд.</p>
+            <span class="mode-card-badge badge-line">💣 Знищ ворожу гармату</span>
+          </button>
+
+          <button type="button" class="mode-card active" data-card-mode="solo" aria-pressed="true">
+            <div class="mode-card-head">
+              <span class="mode-card-title">❄️ Класичний бій</span>
+            </div>
+            <p class="mode-card-sub">Чесна перестрілка команда на команду на зимовій карті.</p>
+            <span class="mode-card-badge badge-classic">⚔️ Вибий всіх ворогів</span>
+          </button>
+
+          <button type="button" class="mode-card" data-card-mode="custom" aria-pressed="false">
+            <div class="mode-card-head">
+              <span class="mode-card-title">⚙️ Свій бій</span>
+            </div>
+            <p class="mode-card-sub">Налаштуй кількість бійців сам (до 60 юнітів одночасно на полі).</p>
+            <span class="mode-card-badge badge-custom">⚙️ Вільні правила</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Custom Squad Size Sliders (Shown Only When 'Свій бій' / Custom Is Active) -->
       <div id="customSquadBar" class="custom-squad-bar hidden">
         <label class="squad-slider-group">
           <span>🔴 Союзники:</span>

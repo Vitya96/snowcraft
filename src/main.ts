@@ -102,12 +102,61 @@ function bootstrapGame(): void {
     });
   }
 
-  // 2. Mode Selector
+  // 2. Mode Selector & Interactive Mode Selection Cards
   const modeSelect = document.getElementById('modeSelect') as HTMLSelectElement | null;
+  const modeCardsPanel = document.getElementById('modeCardsPanel');
+  const btnToggleModeCards = document.getElementById('btnToggleModeCards');
+  const modeCardButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-card[data-card-mode]'));
+
+  const setModeCardsOpen = (open: boolean): void => {
+    if (modeCardsPanel) {
+      modeCardsPanel.classList.toggle('hidden', !open);
+    }
+    if (btnToggleModeCards) {
+      btnToggleModeCards.setAttribute('aria-expanded', open ? 'true' : 'false');
+      btnToggleModeCards.textContent = open ? '🎮 Режими ▴' : '🎮 Режими ▾';
+    }
+  };
+
+  if (btnToggleModeCards) {
+    btnToggleModeCards.addEventListener('click', () => {
+      const isHidden = modeCardsPanel?.classList.contains('hidden') ?? false;
+      setModeCardsOpen(isHidden);
+    });
+  }
+
+  for (const cardBtn of modeCardButtons) {
+    cardBtn.addEventListener('click', () => {
+      const target = cardBtn.dataset.cardMode;
+      if (!target) return;
+      if (target === 'custom') {
+        if (customSquadBar) customSquadBar.classList.remove('hidden');
+        if (battleSizeSelect) battleSizeSelect.value = 'custom';
+        const a = parseInt(alliesSlider?.value || '10', 10) || 10;
+        const e = parseInt(enemiesSlider?.value || '15', 10) || 15;
+        game.setBattleSize('custom', a, e);
+      } else if (target === 'solo') {
+        if (customSquadBar) customSquadBar.classList.add('hidden');
+        if (battleSizeSelect) battleSizeSelect.value = 'classic';
+        game.battleSizePreset = 'classic';
+        game.setMode('solo');
+      } else {
+        if (customSquadBar) customSquadBar.classList.add('hidden');
+        game.setMode(target as GameMode);
+      }
+      if (window.innerWidth <= 768 && target !== 'custom') {
+        setModeCardsOpen(false);
+      }
+    });
+  }
+
   if (modeSelect) {
     modeSelect.value = game.mode;
     modeSelect.addEventListener('change', () => {
       const mode = modeSelect.value as GameMode;
+      if (mode !== 'solo' && mode !== 'team' && customSquadBar) {
+        customSquadBar.classList.add('hidden');
+      }
       game.setMode(mode);
     });
   }
@@ -299,6 +348,7 @@ function bootstrapGame(): void {
     btnPauseMenu.addEventListener('click', (e) => {
       e.stopPropagation();
       game.returnToMainMenu();
+      setModeCardsOpen(true);
     });
   }
 
