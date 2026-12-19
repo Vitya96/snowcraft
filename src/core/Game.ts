@@ -24,7 +24,7 @@ import { MachineGunNest } from '../entities/MachineGunNest';
 import { TrenchDirector } from '../trench/TrenchDirector';
 import { AvalancheHazard } from '../entities/AvalancheBall';
 import { ThermosProjectile } from '../entities/ThermosProjectile';
-import { AIDifficulty, AIRole, BattleSizePreset, CampfireData, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, IceBoulderData, MapDefinition, MatchPhase, MovableSledShield, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
+import { AIDifficulty, AIRole, BattleSizePreset, CampfireData, CoopLobbyPlayer, CoopStyle, DroppedBootItem, GameMode, GameStateSync, GuestAbilityInputs, GuestInputAim, GuestInputKeys, IceBoulderData, MapDefinition, MatchPhase, MovableSledShield, NetworkMessage, PlayerSnowWall, PowerUpType, SlipperyIcePatch, SnowCatapultData, SnowDriftZone, Team, UnitState } from '../types';
 
 export class Game {
   public canvas: HTMLCanvasElement;
@@ -137,12 +137,35 @@ export class Game {
   private matchEndNotified: boolean = false;
   public onMatchEnd?: (victory: boolean, stats: MatchStats) => void;
 
-  // P2P Guest Continuous Input State (Host authoritative + Guest sender)
+  // P2P Multi-Peer & Co-op vs Bots State (Host P1 + up to 2 Remote Peers P2 & P3!)
+  public coopBotCount: number = 10;
+  public coopStyle: CoopStyle = 'squad';
+  public localPlayerSlot: 1 | 2 | 3 = 1;
+  public localPlayerNick: string = 'Сніговик';
+  public coopLobbyPlayers: CoopLobbyPlayer[] = [];
+  public onLobbyPlayersChange?: (players: CoopLobbyPlayer[]) => void;
+
+  private peerGuests: Map<string, {
+    slot: 2 | 3;
+    nick: string;
+    team: Team;
+    unitId: number | null;
+    ready: boolean;
+    latestInput: {
+      selectedUnitId: number | null;
+      keys: GuestInputKeys;
+      aim: GuestInputAim;
+      abilities?: GuestAbilityInputs;
+    } | null;
+    pendingShoot: boolean;
+    wasAiming: boolean;
+    shotCooldown: number;
+    pendingAbilities: Omit<GuestAbilityInputs, 'shield'>;
+  }> = new Map();
+
   private guestInputSendTimer: number = 0;
   private guestPendingShoot: boolean = false;
-  private guestWasAiming: boolean = false;
   private guestShotCooldown: number = 0;
-  private guestControlledUnitId: number | null = null;
   private guestPendingAbilities: Omit<GuestAbilityInputs, 'shield'> = {
     buildWall: false,
     icePatch: false,
@@ -150,12 +173,6 @@ export class Game {
     thermos: false,
     burstShot: false
   };
-  private latestGuestInput: {
-    selectedUnitId: number | null;
-    keys: GuestInputKeys;
-    aim: GuestInputAim;
-    abilities?: GuestAbilityInputs;
-  } | null = null;
 
   // DOM HUD references
   private playerCountEl: HTMLElement | null;
@@ -772,7 +789,7 @@ export class Game {
     const isP2P = this.network.isConnected;
     if (this.btnPauseEl) {
       this.btnPauseEl.classList.toggle('hidden', isP2P);
-      this.btnPauseEl.textContent = this.isPaused ? '▶ Продовжити' : '⏸ Пауза';
+      this.btnPauseEl.textContent = this.isPaused ? '▶' : '⏸';
     }
     if (this.pauseOverlayEl) {
       this.pauseOverlayEl.classList.toggle('hidden', !this.isPaused || isP2P);
@@ -809,10 +826,100 @@ export class Game {
     };
   }
 
+  public isCoopMode(mode: GameMode = this.mode): boolean {
+    return mode === 'coop2' || mode === 'coop3';
+  }
+
+  public getModeDisplayLabel(): string {
+    if ((this.mode === 'solo' || this.mode === 'team') && this.battleSizePreset === 'custom') {
+      return 'Свій бій';
+    }
+    switch (this.mode) {
+      case 'fortress_defense': return 'Оборона фортеці';
+      case 'assault': return 'Штурм фортеці';
+      case 'defense_line': return 'Лінія оборони';
+      case 'coop2': return 'Кооп 2 vs Боти';
+      case 'coop3': return 'Кооп 3 vs Боти';
+      case 'duel': return '1 vs 1 Duel';
+      case 'team': return 'Командний P2P';
+      case 'horde': return 'Endless Horde';
+      case 'trench_warfare': return 'Окопна війна';
+      default: return 'Класичний бій';
+    }
+  }
+
+  public setLocalNickname(nick: string): void {
+    const clean = (nick || 'Сніговик').trim().slice(0, 18) || 'Сніговик';
+    this.localPlayerNick = clean;
+    if (!this.network.isConnected || this.network.isHost) {
+      const p1 = this.playerUnits.find(u => u.playerSlot === 1);
+      if (p1) p1.playerNick = clean;
+      this.rebuildCoopLobbyPlayers();
+    } else {
+      this.network.send({ type: 'PLAYER_HELLO', nick: clean });
+    }
+  }
+
+  public setCoopConfig(botCount: number, style: CoopStyle): void {
+    this.coopBotCount = Math.max(3, Math.min(55, Math.round(botCount)));
+    this.coopStyle = style;
+    if (this.isCoopMode()) {
+      this.resetGame();
+      if (this.network.isConnected && this.network.isHost) {
+        this.network.send({
+          type: 'LOBBY_UPDATE',
+          roomCode: this.network.roomCode || '',
+          mode: this.mode,
+          difficulty: this.difficulty,
+          mapId: this.currentMapId,
+          guestConnected: this.network.isConnected,
+          coopPlayers: this.coopLobbyPlayers,
+          coopBotCount: this.coopBotCount,
+          coopStyle: this.coopStyle
+        });
+        this.broadcastStateSync();
+      }
+    }
+  }
+
+  public getLobbyPlayers(): CoopLobbyPlayer[] {
+    return this.coopLobbyPlayers;
+  }
+
+  private rebuildCoopLobbyPlayers(): void {
+    const p1Unit = this.playerUnits.find(u => u.playerSlot === 1) || this.input.selectedUnit || this.playerUnits[0] || null;
+    const list: CoopLobbyPlayer[] = [
+      {
+        slot: 1,
+        peerId: 'host',
+        nick: this.localPlayerNick || 'Host',
+        team: 'player',
+        unitId: p1Unit ? p1Unit.id : null,
+        ready: this.hostReady
+      }
+    ];
+    for (const [peerId, peer] of this.peerGuests.entries()) {
+      list.push({
+        slot: peer.slot,
+        peerId,
+        nick: peer.nick,
+        team: peer.team,
+        unitId: peer.unitId,
+        ready: peer.ready
+      });
+    }
+    list.sort((a, b) => a.slot - b.slot);
+    this.coopLobbyPlayers = list;
+    this.onLobbyPlayersChange?.(list);
+  }
+
   /**
-   * Strict Team Binding: Host/Solo always controls Team Red ('player'); Guest always controls Team Green ('enemy')
+   * Strict Team Binding:
+   * - Solo / Host / Co-op (2 or 3 players) -> Team Red ('player')
+   * - Competitive P2P Guest (Duel / Team) -> Team Green ('enemy')
    */
   public getLocalTeam(): Team {
+    if (this.isCoopMode()) return 'player';
     return (this.network.isConnected && !this.network.isHost) ? 'enemy' : 'player';
   }
 
@@ -826,8 +933,9 @@ export class Game {
     isShooting: boolean = this.guestPendingShoot
   ): void {
     if (!this.network.isConnected || this.network.isHost) return;
+    const myTeam = this.getLocalTeam();
     const selectedId =
-      this.input.selectedUnit && this.input.selectedUnit.team === 'enemy' && this.input.selectedUnit.isAlive
+      this.input.selectedUnit && this.input.selectedUnit.team === myTeam && this.input.selectedUnit.isAlive
         ? this.input.selectedUnit.id
         : null;
 
@@ -886,8 +994,13 @@ export class Game {
     }
 
     this.hostReady = true;
-    // In offline/solo OR when both P2P sides are ready -> lock positions and start combat!
-    if (!this.network.isConnected || this.guestReady) {
+    const allPeersReady = !this.network.isConnected
+      || (this.peerGuests.size > 0
+        ? Array.from(this.peerGuests.values()).every(p => p.ready)
+        : this.guestReady);
+    this.rebuildCoopLobbyPlayers();
+    // In offline/solo OR when all connected P2P players are ready -> lock positions and start combat!
+    if (!this.network.isConnected || allPeersReady) {
       this.startCombatPhase();
     } else {
       this.updateHUD();
@@ -908,8 +1021,23 @@ export class Game {
     const myTeam = this.getLocalTeam();
     if (!target.isAlive || target.team !== myTeam) return;
 
+    // In Co-op mode, keep human peers' assigned hero slots strictly independent!
+    const peerUnitIds = new Set<number>();
+    if (this.isCoopMode()) {
+      for (const peer of this.peerGuests.values()) {
+        if (peer.unitId !== null) peerUnitIds.add(peer.unitId);
+      }
+      if (this.network.isConnected && this.network.isHost && peerUnitIds.has(target.id)) {
+        return; // Don't hijack a connected teammate's hero!
+      }
+    }
+
     const mySquad = myTeam === 'player' ? this.playerUnits : this.enemyUnits;
     for (const u of mySquad) {
+      if (peerUnitIds.has(u.id)) {
+        u.isBot = false;
+        continue;
+      }
       u.isBot = u !== target;
       if (u.isBot) u.difficulty = this.difficulty;
     }
@@ -931,114 +1059,281 @@ export class Game {
     this.selectControlledUnit(nextUnit);
   }
 
-  private setupNetworkCallbacks(): void {
-    this.network.onConnected = (role) => {
-      // Strictly disable/hide Singleplayer Pause during P2P multiplayer to prevent desync
-      this.setPaused(false);
-      this.updateNetworkBadge(`${role === 'host' ? '👑 Host (Червоні)' : '🟢 Guest (Зелені)'}`);
-      if (role === 'guest') {
-        // Strict Team Binding: Guest strictly controls Team Green ('enemy')
-        this.input.allowedTeam = 'enemy';
-        const greenUnit = this.enemyUnits.find(u => u.isAlive && !u.isBot) || this.enemyUnits.find(u => u.isAlive) || null;
-        if (greenUnit) {
-          this.selectControlledUnit(greenUnit);
+  private bindPeerHeroUnits(): void {
+    if (!this.network.isHost) return;
+    const isCoop = this.isCoopMode();
+
+    // Always keep Host on P1 hero (Team Red)
+    const p1 = this.playerUnits.find(u => u.playerSlot === 1 && u.isAlive)
+      || this.playerUnits.find(u => u.isAlive)
+      || null;
+    if (p1) {
+      if (isCoop) {
+        p1.playerSlot = 1;
+        p1.playerNick = this.localPlayerNick;
+      }
+      p1.isBot = false;
+      this.input.selectedUnit = p1;
+    }
+
+    const humanRedIds = new Set<number>();
+    if (p1) humanRedIds.add(p1.id);
+
+    for (const [peerId, peer] of this.peerGuests.entries()) {
+      peer.team = isCoop ? 'player' : 'enemy';
+      if (isCoop) {
+        let hero = this.playerUnits.find(u => u.playerSlot === peer.slot && u.isAlive)
+          || this.playerUnits.find(u => u.isAlive && !humanRedIds.has(u.id))
+          || null;
+        if (!hero && this.totalLivingUnits < Game.MAX_GLOBAL_UNITS) {
+          const spawnY = peer.slot === 2 ? 360 : 495;
+          hero = new Unit(this.nextUnitId++, 'player', 210, spawnY);
+          this.playerUnits.push(hero);
+        }
+        if (hero) {
+          hero.playerSlot = peer.slot;
+          hero.playerNick = peer.nick;
+          hero.isBot = false;
+          peer.unitId = hero.id;
+          humanRedIds.add(hero.id);
+        } else {
+          peer.unitId = null;
         }
       } else {
-        // Strict Team Binding: Host strictly controls Team Red ('player')
-        this.input.allowedTeam = 'player';
-        const redUnit = this.playerUnits.find(u => u.isAlive && !u.isBot) || this.playerUnits.find(u => u.isAlive) || null;
-        if (redUnit) {
-          this.selectControlledUnit(redUnit);
-        }
-
-        // Assign one living Green unit to Guest human control immediately
-        const guestGreen = this.enemyUnits.find(u => u.isAlive) || null;
+        const guestGreen = this.enemyUnits.find(u => u.id === peer.unitId && u.isAlive)
+          || this.enemyUnits.find(u => u.isAlive)
+          || null;
         if (guestGreen) {
-          this.guestControlledUnitId = guestGreen.id;
+          peer.unitId = guestGreen.id;
           for (const eu of this.enemyUnits) {
             eu.isBot = eu !== guestGreen;
           }
         }
+      }
+      this.network.sendTo(peerId, {
+        type: 'ASSIGN_SLOT',
+        slot: peer.slot,
+        team: peer.team,
+        unitId: peer.unitId,
+        players: this.coopLobbyPlayers
+      });
+    }
 
+    // Any remaining allied Red bots stay AI-controlled
+    for (const pu of this.playerUnits) {
+      if (!humanRedIds.has(pu.id)) {
+        pu.isBot = true;
+        pu.difficulty = this.difficulty;
+      }
+    }
+
+    this.rebuildCoopLobbyPlayers();
+
+    // Send fresh ASSIGN_SLOT with full up-to-date lobby roster
+    for (const [peerId, peer] of this.peerGuests.entries()) {
+      this.network.sendTo(peerId, {
+        type: 'ASSIGN_SLOT',
+        slot: peer.slot,
+        team: peer.team,
+        unitId: peer.unitId,
+        players: this.coopLobbyPlayers
+      });
+    }
+  }
+
+  private setupNetworkCallbacks(): void {
+    this.network.onPeerConnected = (peerId: string) => {
+      if (!this.network.isHost) return;
+      const usedSlots = new Set(Array.from(this.peerGuests.values()).map(p => p.slot));
+      const slot: 2 | 3 = usedSlots.has(2) ? 3 : 2;
+      const team: Team = this.isCoopMode() ? 'player' : 'enemy';
+      this.peerGuests.set(peerId, {
+        slot,
+        nick: `Гравець ${slot}`,
+        team,
+        unitId: null,
+        ready: false,
+        latestInput: null,
+        pendingShoot: false,
+        wasAiming: false,
+        shotCooldown: 0,
+        pendingAbilities: { buildWall: false, icePatch: false, boulder: false, thermos: false, burstShot: false }
+      });
+
+      this.bindPeerHeroUnits();
+      this.network.send({
+        type: 'LOBBY_UPDATE',
+        roomCode: this.network.roomCode || '',
+        mode: this.mode,
+        difficulty: this.difficulty,
+        mapId: this.currentMapId,
+        guestConnected: true,
+        coopPlayers: this.coopLobbyPlayers,
+        coopBotCount: this.coopBotCount,
+        coopStyle: this.coopStyle
+      });
+      this.broadcastStateSync();
+    };
+
+    this.network.onPeerDisconnected = (peerId: string) => {
+      if (!this.network.isHost) return;
+      const peer = this.peerGuests.get(peerId);
+      if (peer && peer.unitId !== null) {
+        const u = [...this.playerUnits, ...this.enemyUnits].find(unit => unit.id === peer.unitId);
+        if (u) {
+          u.isBot = true;
+          u.difficulty = this.difficulty;
+        }
+      }
+      this.peerGuests.delete(peerId);
+      this.rebuildCoopLobbyPlayers();
+      if (this.network.isConnected) {
         this.network.send({
           type: 'LOBBY_UPDATE',
           roomCode: this.network.roomCode || '',
           mode: this.mode,
           difficulty: this.difficulty,
           mapId: this.currentMapId,
-          guestConnected: true
+          guestConnected: true,
+          coopPlayers: this.coopLobbyPlayers,
+          coopBotCount: this.coopBotCount,
+          coopStyle: this.coopStyle
         });
         this.broadcastStateSync();
       }
     };
 
+    this.network.onConnected = (role) => {
+      // Strictly disable/hide Singleplayer Pause during P2P multiplayer to prevent desync
+      this.setPaused(false);
+      if (role === 'guest') {
+        this.updateNetworkBadge('🤝 P2P Guest');
+        this.input.allowedTeam = this.getLocalTeam();
+        // Announce our nickname to Host immediately so Host labels our Co-op hero!
+        this.network.send({ type: 'PLAYER_HELLO', nick: this.localPlayerNick });
+      } else {
+        this.localPlayerSlot = 1;
+        this.input.allowedTeam = 'player';
+        const totalPlayers = 1 + this.peerGuests.size;
+        this.updateNetworkBadge(`👑 Host (${totalPlayers}P)`);
+        this.bindPeerHeroUnits();
+        this.broadcastStateSync();
+      }
+      this.updateHUD();
+    };
+
     this.network.onDisconnected = () => {
+      this.localPlayerSlot = 1;
       this.input.allowedTeam = 'player';
-      this.latestGuestInput = null;
-      this.guestWasAiming = false;
-      this.guestControlledUnitId = null;
+      this.peerGuests.clear();
       for (const eu of this.enemyUnits) {
         eu.isBot = true;
         eu.difficulty = this.difficulty;
       }
       const redUnit = this.playerUnits.find(u => u.isAlive) || null;
       if (redUnit) this.selectControlledUnit(redUnit);
+      this.rebuildCoopLobbyPlayers();
       this.updateNetworkBadge('Solo');
       this.syncPauseUI();
+      this.updateHUD();
     };
 
-    this.network.onMessage = (msg: NetworkMessage) => {
-      this.handleNetworkMessage(msg);
+    this.network.onMessage = (msg: NetworkMessage, peerId: string) => {
+      this.handleNetworkMessage(msg, peerId);
     };
   }
 
-  private handleNetworkMessage(msg: NetworkMessage): void {
+  private handleNetworkMessage(msg: NetworkMessage, peerId: string = 'guest-0'): void {
     if (this.network.isHost) {
-      // Host receives guest input commands (strictly scoped to Team Green 'enemy')
-      const guestTeam = 'enemy';
+      let peer = this.peerGuests.get(peerId);
+      if (!peer) {
+        const usedSlots = new Set(Array.from(this.peerGuests.values()).map(p => p.slot));
+        const slot: 2 | 3 = usedSlots.has(2) ? 3 : 2;
+        peer = {
+          slot,
+          nick: `Гравець ${slot}`,
+          team: this.isCoopMode() ? 'player' : 'enemy',
+          unitId: null,
+          ready: false,
+          latestInput: null,
+          pendingShoot: false,
+          wasAiming: false,
+          shotCooldown: 0,
+          pendingAbilities: { buildWall: false, icePatch: false, boulder: false, thermos: false, burstShot: false }
+        };
+        this.peerGuests.set(peerId, peer);
+      }
+
+      const peerTeam: Team = this.isCoopMode() ? 'player' : 'enemy';
+      peer.team = peerTeam;
+      const peerSquad = peerTeam === 'player' ? this.playerUnits : this.enemyUnits;
+
       switch (msg.type) {
+        case 'PLAYER_HELLO': {
+          const cleanNick = (msg.nick || `Гравець ${peer.slot}`).trim().slice(0, 18) || `Гравець ${peer.slot}`;
+          peer.nick = cleanNick;
+          if (peer.unitId !== null) {
+            const hero = this.playerUnits.find(u => u.id === peer.unitId);
+            if (hero) hero.playerNick = cleanNick;
+          }
+          this.bindPeerHeroUnits();
+          this.network.send({
+            type: 'LOBBY_UPDATE',
+            roomCode: this.network.roomCode || '',
+            mode: this.mode,
+            difficulty: this.difficulty,
+            mapId: this.currentMapId,
+            guestConnected: true,
+            coopPlayers: this.coopLobbyPlayers,
+            coopBotCount: this.coopBotCount,
+            coopStyle: this.coopStyle
+          });
+          this.broadcastStateSync();
+          break;
+        }
         case 'GUEST_INPUT': {
-          this.latestGuestInput = {
+          peer.latestInput = {
             selectedUnitId: msg.selectedUnitId,
             keys: msg.keys,
             aim: msg.aim,
             abilities: msg.abilities
           };
-          if (msg.selectedUnitId !== null) {
-            this.guestControlledUnitId = msg.selectedUnitId;
+          if (!this.isCoopMode() && msg.selectedUnitId !== null) {
+            peer.unitId = msg.selectedUnitId;
           }
           if (msg.aim.isShooting) {
-            this.guestPendingShoot = true;
+            peer.pendingShoot = true;
           }
           if (msg.abilities) {
-            if (msg.abilities.buildWall) this.guestPendingAbilities.buildWall = true;
-            if (msg.abilities.icePatch) this.guestPendingAbilities.icePatch = true;
-            if (msg.abilities.boulder) this.guestPendingAbilities.boulder = true;
-            if (msg.abilities.thermos) this.guestPendingAbilities.thermos = true;
-            if (msg.abilities.burstShot) this.guestPendingAbilities.burstShot = true;
+            if (msg.abilities.buildWall) peer.pendingAbilities.buildWall = true;
+            if (msg.abilities.icePatch) peer.pendingAbilities.icePatch = true;
+            if (msg.abilities.boulder) peer.pendingAbilities.boulder = true;
+            if (msg.abilities.thermos) peer.pendingAbilities.thermos = true;
+            if (msg.abilities.burstShot) peer.pendingAbilities.burstShot = true;
           }
           break;
         }
         case 'INPUT_MOVE': {
           if (this.matchPhase !== 'combat') break;
-          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          const u = peerSquad.find(unit => unit.id === msg.unitId && unit.team === peerTeam);
           if (u) u.moveTo(msg.tx, msg.ty);
           break;
         }
         case 'INPUT_PLACE_UNIT': {
           if (this.matchPhase !== 'placement') break;
-          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          const u = peerSquad.find(unit => unit.id === msg.unitId && unit.team === peerTeam);
           if (u) {
-            const clamped = this.clampToPlacementBounds('enemy', msg.x, msg.y);
+            const clamped = this.clampToPlacementBounds(peerTeam, msg.x, msg.y);
             u.setPosition(clamped.x, clamped.y);
           }
           break;
         }
         case 'INPUT_SELECT_UNIT': {
-          const target = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam && unit.isAlive);
+          if (this.isCoopMode()) break; // In Co-op each player owns their dedicated colored hero slot!
+          const target = peerSquad.find(unit => unit.id === msg.unitId && unit.team === peerTeam && unit.isAlive);
           if (target) {
-            this.guestControlledUnitId = target.id;
-            for (const u of this.enemyUnits) {
+            peer.unitId = target.id;
+            for (const u of peerSquad) {
               u.isBot = u !== target;
               if (u.isBot) u.difficulty = this.difficulty;
             }
@@ -1047,7 +1342,7 @@ export class Game {
         }
         case 'INPUT_QUICK_THROW': {
           if (this.matchPhase !== 'combat') break;
-          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          const u = peerSquad.find(unit => unit.id === msg.unitId && unit.team === peerTeam);
           if (u && u.canAct) {
             this.executeThrow(u, msg.aimX, msg.aimY, 0.55, u.activePowerup, false);
           }
@@ -1055,19 +1350,19 @@ export class Game {
         }
         case 'INPUT_START_CHARGE': {
           if (this.matchPhase !== 'combat') break;
-          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          const u = peerSquad.find(unit => unit.id === msg.unitId && unit.team === peerTeam);
           if (u) u.startCharge({ x: msg.aimX, y: msg.aimY });
           break;
         }
         case 'INPUT_UPDATE_CHARGE': {
           if (this.matchPhase !== 'combat') break;
-          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          const u = peerSquad.find(unit => unit.id === msg.unitId && unit.team === peerTeam);
           if (u) u.updateCharge({ x: msg.aimX, y: msg.aimY }, 0.016);
           break;
         }
         case 'INPUT_RELEASE_THROW': {
           if (this.matchPhase !== 'combat') break;
-          const u = this.enemyUnits.find(unit => unit.id === msg.unitId && unit.team === guestTeam);
+          const u = peerSquad.find(unit => unit.id === msg.unitId && unit.team === peerTeam);
           if (u) {
             const release = u.releaseCharge();
             if (release) {
@@ -1077,10 +1372,13 @@ export class Game {
           break;
         }
         case 'PLAYER_READY': {
-          this.guestReady = true;
-          if (this.hostReady && this.matchPhase === 'placement') {
+          peer.ready = true;
+          this.guestReady = Array.from(this.peerGuests.values()).every(p => p.ready);
+          this.rebuildCoopLobbyPlayers();
+          if (this.hostReady && this.guestReady && this.matchPhase === 'placement') {
             this.startCombatPhase();
           }
+          this.broadcastStateSync();
           break;
         }
         case 'RESTART_MATCH': {
@@ -1090,8 +1388,21 @@ export class Game {
         }
       }
     } else {
-      // Guest receives authoritative state sync from Host
+      // Guest receives authoritative state sync & slot assignments from Host
       switch (msg.type) {
+        case 'ASSIGN_SLOT': {
+          this.localPlayerSlot = msg.slot;
+          this.input.allowedTeam = msg.team;
+          this.coopLobbyPlayers = msg.players;
+          this.onLobbyPlayersChange?.(msg.players);
+          if (msg.unitId !== null) {
+            const squad = msg.team === 'player' ? this.playerUnits : this.enemyUnits;
+            const assigned = squad.find(u => u.id === msg.unitId && u.isAlive);
+            if (assigned) this.input.selectedUnit = assigned;
+          }
+          this.updateNetworkBadge(msg.team === 'player' ? `🤝 P${msg.slot} (Кооп)` : '🟢 Guest');
+          break;
+        }
         case 'STATE_SYNC': {
           this.applyStateSync(msg.state);
           break;
@@ -1100,6 +1411,8 @@ export class Game {
           this.mode = msg.mode;
           this.difficulty = msg.difficulty;
           this.currentMapId = msg.mapId;
+          if (msg.coopBotCount) this.coopBotCount = msg.coopBotCount;
+          if (msg.coopStyle) this.coopStyle = msg.coopStyle;
           this.syncDropdowns();
           this.botAI.setDifficulty(this.difficulty);
           this.resetGame();
@@ -1114,6 +1427,13 @@ export class Game {
           this.mode = msg.mode;
           this.difficulty = msg.difficulty;
           this.currentMapId = msg.mapId;
+          if (msg.coopBotCount) this.coopBotCount = msg.coopBotCount;
+          if (msg.coopStyle) this.coopStyle = msg.coopStyle;
+          if (msg.coopPlayers) {
+            this.coopLobbyPlayers = msg.coopPlayers;
+            this.onLobbyPlayersChange?.(msg.coopPlayers);
+          }
+          this.input.allowedTeam = this.getLocalTeam();
           this.syncDropdowns();
           this.botAI.setDifficulty(this.difficulty);
           if (mapChanged) {
@@ -1130,7 +1450,15 @@ export class Game {
     this.difficulty = state.difficulty;
     this.currentMapId = state.mapId;
     this.isGameOver = state.gameOver;
-    this.input.allowedTeam = 'enemy';
+    this.input.allowedTeam = this.getLocalTeam();
+    if (state.coopBotCount !== undefined) this.coopBotCount = state.coopBotCount;
+    if (state.coopStyle !== undefined) this.coopStyle = state.coopStyle;
+    if (state.fortressWave !== undefined) this.fortressWave = state.fortressWave;
+    if (state.fortressReserveCharge !== undefined) this.fortressReserveCharge = state.fortressReserveCharge;
+    if (state.coopPlayers) {
+      this.coopLobbyPlayers = state.coopPlayers;
+      this.onLobbyPlayersChange?.(state.coopPlayers);
+    }
 
     if (state.matchPhase) {
       this.matchPhase = state.matchPhase;
@@ -1204,11 +1532,14 @@ export class Game {
       if (uData.thermosCooldown !== undefined) u.thermosCooldown = uData.thermosCooldown;
       if (uData.legInjuryTimer !== undefined) u.legInjuryTimer = uData.legInjuryTimer;
       if (uData.armInjuryTimer !== undefined) u.armInjuryTimer = uData.armInjuryTimer;
+      u.playerSlot = uData.playerSlot;
+      u.playerNick = uData.playerNick;
 
-      // Preserve smooth local RMB charging arc on Guest's own controlled Green unit
+      // Preserve smooth local RMB charging arc on Guest's own controlled unit (Team Red in Co-op, Team Green in Vs)
+      const myTeam = this.getLocalTeam();
       const preserveLocalAim =
         u === this.input.selectedUnit &&
-        u.team === 'enemy' &&
+        u.team === myTeam &&
         this.input.isChargingRMB &&
         u.isAlive &&
         u.stunTimer <= 0;
@@ -1220,20 +1551,30 @@ export class Game {
       }
     }
 
-    // Strictly guarantee Guest always has a living Team Green ('enemy') unit selected
+    // Strictly guarantee Guest always stays locked to their own team/hero slot!
+    const myLocalTeam = this.getLocalTeam();
+    const mySquad = myLocalTeam === 'player' ? this.playerUnits : this.enemyUnits;
     const curSel = this.input.selectedUnit;
-    if (
+    if (this.isCoopMode()) {
+      const slotHero = this.playerUnits.find(u => u.playerSlot === this.localPlayerSlot && u.isAlive);
+      if (slotHero && curSel !== slotHero) {
+        this.input.selectedUnit = slotHero;
+        this.sendGuestInputPacket();
+      } else if (!slotHero && (!curSel || !curSel.isAlive || curSel.team !== 'player')) {
+        this.input.selectedUnit = this.playerUnits.find(u => u.isAlive) || null;
+      }
+    } else if (
       !curSel ||
       !curSel.isAlive ||
-      curSel.team !== 'enemy' ||
-      !this.enemyUnits.includes(curSel)
+      curSel.team !== myLocalTeam ||
+      !mySquad.includes(curSel)
     ) {
-      const nextGreen =
-        this.enemyUnits.find(u => u.isAlive && !u.isBot) ||
-        this.enemyUnits.find(u => u.isAlive) ||
+      const nextUnit =
+        mySquad.find(u => u.isAlive && !u.isBot) ||
+        mySquad.find(u => u.isAlive) ||
         null;
-      this.input.selectedUnit = nextGreen;
-      if (nextGreen) {
+      this.input.selectedUnit = nextUnit;
+      if (nextUnit) {
         this.sendGuestInputPacket();
       }
     }
@@ -1382,10 +1723,14 @@ export class Game {
     this.matchHits = 0;
     this.matchThrows = 0;
     this.matchEndNotified = false;
-    this.latestGuestInput = null;
     this.guestPendingShoot = false;
-    this.guestWasAiming = false;
     this.guestShotCooldown = 0;
+    for (const peer of this.peerGuests.values()) {
+      peer.ready = false;
+      peer.latestInput = null;
+      peer.pendingShoot = false;
+      peer.wasAiming = false;
+    }
     this.input.matchPhase = 'placement';
     this.input.cancelPlacementDrag();
 
@@ -1725,6 +2070,77 @@ export class Game {
       if (this.hordeHUDEl) this.hordeHUDEl.classList.add('hidden');
       if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
       if (this.trenchHUDEl) this.trenchHUDEl.classList.add('hidden');
+    } else if (this.mode === 'coop2' || this.mode === 'coop3') {
+      // === КООП 2 / 3 ПРОТИ БОТІВ (CO-OP VS BOTS): 2-3 Human Heroes (Team Red) vs Enemy Bot Squad or Waves ===
+      this.playerCannon = null;
+      this.enemyCannon = null;
+      this.mortarSnowballs = [];
+      this.barbwires = [];
+      this.machineGunNests = [];
+      this.fallenUnits = [];
+      this.fortressWave = 1;
+      this.fortressWaveTimer = 14.0;
+      this.nextUnitId = 40;
+
+      // Snow cover ramparts along the allied line
+      this.snowBarriers = this.coopStyle === 'waves'
+        ? [
+            new SnowBarrier(1, 'player', 295, 76, 22, 120, 12),
+            new SnowBarrier(2, 'player', 295, 265, 22, 190, 14),
+            new SnowBarrier(3, 'player', 295, 524, 22, 120, 12)
+          ]
+        : [
+            new SnowBarrier(1, 'player', 228, 120, 20, 110, 8),
+            new SnowBarrier(2, 'player', 228, 310, 20, 110, 8),
+            new SnowBarrier(3, 'player', 228, 495, 20, 110, 8)
+          ];
+
+      const is3p = this.mode === 'coop3';
+      const p1 = new Unit(1, 'player', 190, is3p ? 205 : 260);
+      p1.playerSlot = 1;
+      p1.playerNick = this.localPlayerNick;
+      p1.isBot = false;
+
+      const p2 = new Unit(2, 'player', 190, is3p ? 360 : 460);
+      p2.playerSlot = 2;
+      p2.playerNick = 'Гравець 2';
+      p2.isBot = true;
+      p2.difficulty = this.difficulty;
+
+      if (is3p) {
+        const p3 = new Unit(3, 'player', 190, 515);
+        p3.playerSlot = 3;
+        p3.playerNick = 'Гравець 3';
+        p3.isBot = true;
+        p3.difficulty = this.difficulty;
+        this.playerUnits = [p1, p2, p3];
+      } else {
+        const allyMedic = new Unit(3, 'player', 128, 360);
+        allyMedic.isBot = true;
+        allyMedic.role = 'medic';
+        allyMedic.difficulty = this.difficulty;
+        this.playerUnits = [p1, p2, allyMedic];
+      }
+
+      // Enemy bots: either escalating Waves (5 waves) OR configurable Bot Squad (6 / 10 / 15, capped at 60 total)
+      this.enemyUnits = [];
+      if (this.coopStyle === 'waves') {
+        this.spawnFortressWave(1);
+      } else {
+        const maxEnemies = Math.max(1, Game.MAX_GLOBAL_UNITS - this.playerUnits.length);
+        const enemyTotal = Math.min(this.coopBotCount, maxEnemies);
+        this.enemyUnits = this.spawnSquadFormation('enemy', enemyTotal, 11);
+      }
+
+      if (this.network.isConnected && this.network.isHost) {
+        this.bindPeerHeroUnits();
+      } else {
+        this.rebuildCoopLobbyPlayers();
+      }
+
+      if (this.hordeHUDEl) this.hordeHUDEl.classList.add('hidden');
+      if (this.defenseHUDEl) this.defenseHUDEl.classList.add('hidden');
+      if (this.trenchHUDEl) this.trenchHUDEl.classList.add('hidden');
     } else if (this.mode === 'duel') {
       this.snowBarriers = [];
       this.barbwires = [];
@@ -1805,15 +2221,9 @@ export class Game {
       const humanRed = this.playerUnits.find(u => !u.isBot) || this.playerUnits[0];
       this.input.selectedUnit = humanRed;
 
-      // If Host is in a P2P match, ensure Guest owns a living Green unit
+      // If Host is in a P2P match, re-bind connected Co-op / Vs peer heroes cleanly
       if (this.network.isConnected && this.network.isHost) {
-        const guestGreen = this.enemyUnits.find(u => u.isAlive && !u.isBot) || this.enemyUnits.find(u => u.isAlive) || null;
-        if (guestGreen) {
-          this.guestControlledUnitId = guestGreen.id;
-          for (const eu of this.enemyUnits) {
-            eu.isBot = eu !== guestGreen;
-          }
-        }
+        this.bindPeerHeroUnits();
       }
     }
 
@@ -2471,8 +2881,9 @@ export class Game {
 
     if (this.network.isConnected && !this.network.isHost) {
       // Guest client: continuously stream unified GUEST_INPUT (WASD + mouse aim + LMB/RMB) to Host at ~30Hz
+      const myTeam = this.getLocalTeam();
       const controlled = this.input.selectedUnit;
-      if (controlled && controlled.isAlive && controlled.team === 'enemy' && controlled.canAct) {
+      if (controlled && controlled.isAlive && controlled.team === myTeam && controlled.canAct) {
         if (this.input.isChargingRMB) {
           controlled.facing = this.input.mousePos.x >= controlled.x ? 1 : -1;
         }
@@ -2518,125 +2929,134 @@ export class Game {
     }
 
     if (isAuthoritative) {
-      // 2d. Authoritative Host Processing of Remote Guest P2P Input (strictly Team Green 'enemy')
-      if (this.network.isConnected && this.network.isHost && this.latestGuestInput) {
-        const gInput = this.latestGuestInput;
-        let guestUnit: Unit | null = null;
-        if (gInput.selectedUnitId !== null) {
-          guestUnit = this.enemyUnits.find(u => u.id === gInput.selectedUnitId && u.isAlive) || null;
-        }
-        if (!guestUnit && this.guestControlledUnitId !== null) {
-          guestUnit = this.enemyUnits.find(u => u.id === this.guestControlledUnitId && u.isAlive) || null;
-        }
-        if (!guestUnit) {
-          guestUnit = this.enemyUnits.find(u => u.isAlive) || null;
-        }
+      // 2d. Authoritative Host Processing of ALL Remote Guest P2P Inputs (Co-op P2 & P3 on Red OR Vs Guest on Green!)
+      if (this.network.isConnected && this.network.isHost && this.peerGuests.size > 0) {
+        for (const peer of this.peerGuests.values()) {
+          if (peer.shotCooldown > 0) peer.shotCooldown = Math.max(0, peer.shotCooldown - dt);
+          const gInput = peer.latestInput;
+          if (!gInput) continue;
 
-        if (guestUnit) {
-          this.guestControlledUnitId = guestUnit.id;
-          for (const eu of this.enemyUnits) {
-            eu.isBot = eu !== guestUnit;
-            if (eu.isBot) eu.difficulty = this.difficulty;
+          const peerSquad = peer.team === 'player' ? this.playerUnits : this.enemyUnits;
+          let guestUnit: Unit | null = null;
+          if (peer.team === 'player' && this.isCoopMode()) {
+            guestUnit = peerSquad.find(u => u.playerSlot === peer.slot && u.isAlive)
+              || (peer.unitId !== null ? peerSquad.find(u => u.id === peer.unitId && u.isAlive) || null : null);
+          } else {
+            if (gInput.selectedUnitId !== null) {
+              guestUnit = peerSquad.find(u => u.id === gInput.selectedUnitId && u.isAlive) || null;
+            }
+            if (!guestUnit && peer.unitId !== null) {
+              guestUnit = peerSquad.find(u => u.id === peer.unitId && u.isAlive) || null;
+            }
+            if (!guestUnit) {
+              guestUnit = peerSquad.find(u => u.isAlive) || null;
+            }
           }
 
-          if (guestUnit.isAlive && guestUnit.canAct) {
-            // Guest Space/Shift Ice/Sled Shield
-            guestUnit.setShieldState(Boolean(gInput.abilities?.shield), gInput.aim.x, gInput.aim.y);
-
-            // Guest one-shot tactical abilities (C, X, Q, F, LMB Burst)
-            if (this.guestPendingAbilities.buildWall) {
-              this.guestPendingAbilities.buildWall = false;
-              this.triggerBuildWall(guestUnit, gInput.aim.x, gInput.aim.y);
-            }
-            if (this.guestPendingAbilities.icePatch) {
-              this.guestPendingAbilities.icePatch = false;
-              this.triggerIcePatch(guestUnit, gInput.aim.x, gInput.aim.y);
-            }
-            if (this.guestPendingAbilities.boulder) {
-              this.guestPendingAbilities.boulder = false;
-              this.triggerIceBoulder(guestUnit, gInput.aim.x, gInput.aim.y);
-            }
-            if (this.guestPendingAbilities.thermos) {
-              this.guestPendingAbilities.thermos = false;
-              this.triggerMedicThermosAbility(guestUnit, { x: gInput.aim.x, y: gInput.aim.y });
-            }
-            if (this.guestPendingAbilities.burstShot) {
-              this.guestPendingAbilities.burstShot = false;
-              if (!guestUnit.isShielding) {
-                this.triggerBurstSpray(guestUnit, gInput.aim.x, gInput.aim.y);
+          if (guestUnit) {
+            peer.unitId = guestUnit.id;
+            guestUnit.isBot = false;
+            if (peer.team === 'enemy') {
+              for (const eu of this.enemyUnits) {
+                eu.isBot = eu !== guestUnit;
+                if (eu.isBot) eu.difficulty = this.difficulty;
               }
             }
 
-            // Movement from Guest WASD / Arrow keys
-            let gdx = 0;
-            let gdy = 0;
-            if (gInput.keys.left) gdx -= 1;
-            if (gInput.keys.right) gdx += 1;
-            if (gInput.keys.up) gdy -= 1;
-            if (gInput.keys.down) gdy += 1;
-            if (gdx !== 0 && gdy !== 0) {
-              const inv = 1 / Math.SQRT2;
-              gdx *= inv;
-              gdy *= inv;
-            }
+            if (guestUnit.isAlive && guestUnit.canAct) {
+              guestUnit.setShieldState(Boolean(gInput.abilities?.shield), gInput.aim.x, gInput.aim.y);
 
-            if (gdx !== 0 || gdy !== 0) {
-              const moveScale = guestUnit.state === UnitState.Charging ? 0.68 : 1.0;
-              const stepDist = Math.max(16, guestUnit.effectiveSpeed * moveScale * 0.14);
-              const tx = Math.max(20, Math.min(this.width - 20, guestUnit.x + gdx * stepDist));
-              const ty = Math.max(20, Math.min(this.height - 20, guestUnit.y + gdy * stepDist));
+              if (peer.pendingAbilities.buildWall) {
+                peer.pendingAbilities.buildWall = false;
+                this.triggerBuildWall(guestUnit, gInput.aim.x, gInput.aim.y);
+              }
+              if (peer.pendingAbilities.icePatch) {
+                peer.pendingAbilities.icePatch = false;
+                this.triggerIcePatch(guestUnit, gInput.aim.x, gInput.aim.y);
+              }
+              if (peer.pendingAbilities.boulder) {
+                peer.pendingAbilities.boulder = false;
+                this.triggerIceBoulder(guestUnit, gInput.aim.x, gInput.aim.y);
+              }
+              if (peer.pendingAbilities.thermos) {
+                peer.pendingAbilities.thermos = false;
+                this.triggerMedicThermosAbility(guestUnit, { x: gInput.aim.x, y: gInput.aim.y });
+              }
+              if (peer.pendingAbilities.burstShot) {
+                peer.pendingAbilities.burstShot = false;
+                if (!guestUnit.isShielding) {
+                  this.triggerBurstSpray(guestUnit, gInput.aim.x, gInput.aim.y);
+                }
+              }
 
-              if (guestUnit.state !== UnitState.Charging) {
-                guestUnit.moveTo(tx, ty);
-              } else {
-                guestUnit.x = Math.max(20, Math.min(this.width - 20, guestUnit.x + gdx * guestUnit.effectiveSpeed * moveScale * dt));
-                guestUnit.y = Math.max(20, Math.min(this.height - 20, guestUnit.y + gdy * guestUnit.effectiveSpeed * moveScale * dt));
+              let gdx = 0;
+              let gdy = 0;
+              if (gInput.keys.left) gdx -= 1;
+              if (gInput.keys.right) gdx += 1;
+              if (gInput.keys.up) gdy -= 1;
+              if (gInput.keys.down) gdy += 1;
+              if (gdx !== 0 && gdy !== 0) {
+                const inv = 1 / Math.SQRT2;
+                gdx *= inv;
+                gdy *= inv;
+              }
+
+              if (gdx !== 0 || gdy !== 0) {
+                const moveScale = guestUnit.state === UnitState.Charging ? 0.68 : 1.0;
+                const stepDist = Math.max(16, guestUnit.effectiveSpeed * moveScale * 0.14);
+                const tx = Math.max(20, Math.min(this.width - 20, guestUnit.x + gdx * stepDist));
+                const ty = Math.max(20, Math.min(this.height - 20, guestUnit.y + gdy * stepDist));
+
+                if (guestUnit.state !== UnitState.Charging) {
+                  guestUnit.moveTo(tx, ty);
+                } else {
+                  guestUnit.x = Math.max(20, Math.min(this.width - 20, guestUnit.x + gdx * guestUnit.effectiveSpeed * moveScale * dt));
+                  guestUnit.y = Math.max(20, Math.min(this.height - 20, guestUnit.y + gdy * guestUnit.effectiveSpeed * moveScale * dt));
+                  guestUnit.targetX = guestUnit.x;
+                  guestUnit.targetY = guestUnit.y;
+                  guestUnit.walkAnim += dt;
+                }
+              } else if (guestUnit.state === UnitState.Moving && !guestUnit.isBot) {
                 guestUnit.targetX = guestUnit.x;
                 guestUnit.targetY = guestUnit.y;
-                guestUnit.walkAnim += dt;
+                if (!guestUnit.onIce) {
+                  guestUnit.vx = 0;
+                  guestUnit.vy = 0;
+                  guestUnit.state = UnitState.Idle;
+                }
               }
-            } else if (guestUnit.state === UnitState.Moving && !guestUnit.isBot) {
-              guestUnit.targetX = guestUnit.x;
-              guestUnit.targetY = guestUnit.y;
-              if (!guestUnit.onIce) {
-                guestUnit.vx = 0;
-                guestUnit.vy = 0;
-                guestUnit.state = UnitState.Idle;
-              }
-            }
 
-            // LMB Instant Quick-Throw from Guest (blocked if Arm Injury!)
-            if (this.guestPendingShoot) {
-              this.guestPendingShoot = false;
-              if (this.guestShotCooldown <= 0 && !guestUnit.isShielding && guestUnit.canThrow) {
-                this.guestShotCooldown = 0.22;
-                guestUnit.facing = gInput.aim.x >= guestUnit.x ? 1 : -1;
-                this.executeThrow(guestUnit, gInput.aim.x, gInput.aim.y, 0.55, guestUnit.activePowerup, false);
+              if (peer.pendingShoot) {
+                peer.pendingShoot = false;
+                if (peer.shotCooldown <= 0 && !guestUnit.isShielding && guestUnit.canThrow) {
+                  peer.shotCooldown = 0.22;
+                  guestUnit.facing = gInput.aim.x >= guestUnit.x ? 1 : -1;
+                  this.executeThrow(guestUnit, gInput.aim.x, gInput.aim.y, 0.55, guestUnit.activePowerup, false);
+                }
               }
-            }
 
-            // RMB Hold-to-Charge & Release Parabolic Mortar Throw from Guest (blocked if Arm Injury!)
-            if (gInput.aim.isAiming && !guestUnit.isShielding && guestUnit.canThrow) {
-              if (!this.guestWasAiming || guestUnit.state !== UnitState.Charging) {
-                guestUnit.startCharge({ x: gInput.aim.x, y: gInput.aim.y });
-              } else {
-                guestUnit.updateCharge({ x: gInput.aim.x, y: gInput.aim.y }, dt);
+              if (gInput.aim.isAiming && !guestUnit.isShielding && guestUnit.canThrow) {
+                if (!peer.wasAiming || guestUnit.state !== UnitState.Charging) {
+                  guestUnit.startCharge({ x: gInput.aim.x, y: gInput.aim.y });
+                } else {
+                  guestUnit.updateCharge({ x: gInput.aim.x, y: gInput.aim.y }, dt);
+                }
+                peer.wasAiming = true;
+              } else if (peer.wasAiming) {
+                peer.wasAiming = false;
+                const release = guestUnit.releaseCharge();
+                if (release) {
+                  this.executeThrow(guestUnit, gInput.aim.x, gInput.aim.y, release.power, release.powerup, true);
+                }
               }
-              this.guestWasAiming = true;
-            } else if (this.guestWasAiming) {
-              this.guestWasAiming = false;
-              const release = guestUnit.releaseCharge();
-              if (release) {
-                this.executeThrow(guestUnit, gInput.aim.x, gInput.aim.y, release.power, release.powerup, true);
-              }
+            } else {
+              peer.wasAiming = false;
+              peer.pendingShoot = false;
             }
           } else {
-            this.guestWasAiming = false;
-            this.guestPendingShoot = false;
+            peer.wasAiming = false;
+            peer.pendingShoot = false;
           }
-        } else {
-          this.guestWasAiming = false;
-          this.guestPendingShoot = false;
         }
       }
 
@@ -3453,6 +3873,23 @@ export class Game {
         }
       }
 
+      // 6c-quater. Co-op Wave Spawner (when coopStyle === 'waves')
+      if (this.isCoopMode() && this.coopStyle === 'waves') {
+        const livingEnemies = this.enemyUnits.filter(u => u.isAlive).length;
+        if (this.fortressWave < 5) {
+          this.fortressWaveTimer -= dt;
+          if (livingEnemies === 0 || this.fortressWaveTimer <= 0) {
+            if (this.totalLivingUnits >= Game.MAX_GLOBAL_UNITS) {
+              this.fortressWaveTimer = 1.0;
+            } else {
+              this.fortressWave++;
+              this.fortressWaveTimer = 14.0;
+              this.spawnFortressWave(this.fortressWave);
+            }
+          }
+        }
+      }
+
       // 6d. Trench Warfare systems
       if (this.mode === 'trench_warfare') {
         // 1. Update player machine gun manual aim if active
@@ -4028,7 +4465,9 @@ export class Game {
         icePatchCooldown: Math.round(u.icePatchCooldown * 10) / 10,
         thermosCooldown: Math.round(u.thermosCooldown * 10) / 10,
         legInjuryTimer: Math.round(u.legInjuryTimer * 10) / 10,
-        armInjuryTimer: Math.round(u.armInjuryTimer * 10) / 10
+        armInjuryTimer: Math.round(u.armInjuryTimer * 10) / 10,
+        playerSlot: u.playerSlot,
+        playerNick: u.playerNick
       })),
       snowballs: this.snowballs.map(sb => ({
         id: sb.id,
@@ -4117,7 +4556,12 @@ export class Game {
         angle: Math.round(b.angle * 100) / 100,
         life: Math.round(b.life * 10) / 10,
         dead: b.dead
-      }))
+      })),
+      coopPlayers: this.coopLobbyPlayers,
+      coopBotCount: this.coopBotCount,
+      coopStyle: this.coopStyle,
+      fortressWave: this.fortressWave,
+      fortressReserveCharge: this.fortressReserveCharge
     };
 
     this.network.send({
@@ -4204,6 +4648,30 @@ export class Game {
       return;
     }
 
+    if (this.isCoopMode()) {
+      const won = this.coopStyle === 'waves'
+        ? (this.fortressWave >= 5 && enemiesAlive === 0)
+        : (enemiesAlive === 0);
+      if (won && !this.isGameOver) {
+        this.isGameOver = true;
+        this.sound.playVictory();
+        this.showStatusBanner(
+          true,
+          'КООП ПЕРЕМОГА!',
+          this.coopStyle === 'waves'
+            ? 'Команда друзів відбила всі 5 хвиль ворожих ботів!'
+            : 'Команда друзів повністю розгромила загін ботів!'
+        );
+        if (this.network.isConnected && this.network.isHost) this.broadcastStateSync();
+      } else if (playersAlive === 0 && !this.isGameOver) {
+        this.isGameOver = true;
+        this.sound.playDefeat();
+        this.showStatusBanner(false, 'КООП ПОРАЗКА!', 'Боти здолали ваш загін — спробуйте ще раз!');
+        if (this.network.isConnected && this.network.isHost) this.broadcastStateSync();
+      }
+      return;
+    }
+
     if (this.mode === 'horde') {
       // Horde never ends on enemy death; only on full player squad wipeout
       if (playersAlive === 0 && !this.isGameOver) {
@@ -4284,6 +4752,10 @@ export class Game {
         this.spawnTimerEl.textContent = `🏰 Хвиля ${this.fortressWave}/5`;
       } else if (this.mode === 'assault') {
         this.spawnTimerEl.textContent = '⚔️ Штурм';
+      } else if (this.isCoopMode()) {
+        this.spawnTimerEl.textContent = this.coopStyle === 'waves'
+          ? `🤝 Хвиля ${this.fortressWave}/5`
+          : `🤝 ${this.mode === 'coop3' ? '3P' : '2P'} Кооп`;
       } else {
         this.spawnTimerEl.textContent = 'VS';
       }
@@ -4413,7 +4885,18 @@ export class Game {
       customBar.classList.toggle('hidden', !isCustomActive);
     }
 
-    // Sync active highlight across the 5 Mode Selection Cards
+    const headerModeLabel = document.getElementById('headerModeLabel');
+    if (headerModeLabel) {
+      headerModeLabel.textContent = this.getModeDisplayLabel();
+    }
+    const p2pHeaderCount = document.getElementById('p2pHeaderCount');
+    if (p2pHeaderCount) {
+      const total = this.network.isConnected ? Math.max(2, this.coopLobbyPlayers.length || (1 + this.network.connectedGuestCount)) : 0;
+      p2pHeaderCount.textContent = total > 0 ? `${total}P` : '';
+      p2pHeaderCount.classList.toggle('hidden', total === 0);
+    }
+
+    // Sync active highlight across the Mode Selection Cards (inside Mode Modal)
     const activeCardKey = isCustomActive ? 'custom' : this.mode;
     const cards = document.querySelectorAll<HTMLButtonElement>('.mode-card[data-card-mode]');
     cards.forEach((card) => {
@@ -4421,6 +4904,11 @@ export class Game {
       card.classList.toggle('active', isActive);
       card.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     });
+
+    const coopSettingsBar = document.getElementById('coopSettingsBar');
+    if (coopSettingsBar) {
+      coopSettingsBar.classList.toggle('hidden', !this.isCoopMode());
+    }
   }
 
   private updateNetworkBadge(text: string): void {
@@ -4715,7 +5203,9 @@ export class Game {
           legInjuryTimer: u.legInjuryTimer,
           armInjuryTimer: u.armInjuryTimer,
           faceWashTimer: u.faceWashTimer,
-          frostBlindTimer: u.frostBlindTimer
+          frostBlindTimer: u.frostBlindTimer,
+          playerSlot: u.playerSlot,
+          playerNick: u.playerNick
         },
         isSelected
       );

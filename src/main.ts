@@ -3,7 +3,7 @@
 
 import { Game } from './core/Game';
 import { LeaderboardEntry, LeaderboardService, MatchStats } from './network/LeaderboardService';
-import { AIDifficulty, BattleSizePreset, GameMode } from './types';
+import { AIDifficulty, BattleSizePreset, CoopLobbyPlayer, CoopStyle, GameMode } from './types';
 import './style.css';
 
 function initHolidaySnowflakes(): void {
@@ -99,31 +99,81 @@ function bootstrapGame(): void {
       const a = parseInt(alliesSlider?.value || '10', 10) || 10;
       const e = parseInt(enemiesSlider?.value || '15', 10) || 15;
       game.setBattleSize('custom', a, e);
+      closeModeModal();
     });
   }
 
-  // 2. Mode Selector & Interactive Mode Selection Cards
-  const modeSelect = document.getElementById('modeSelect') as HTMLSelectElement | null;
-  const modeCardsPanel = document.getElementById('modeCardsPanel');
-  const btnToggleModeCards = document.getElementById('btnToggleModeCards');
+  // 2. Frosted-Glass Mode Selection Modal & P2P Co-op Modal
+  const modeModal = document.getElementById('modeModal');
+  const btnOpenModeModal = document.getElementById('btnOpenModeModal');
+  const btnCloseModeModal = document.getElementById('btnCloseModeModal');
+  const p2pModal = document.getElementById('p2pModal');
+  const btnOpenP2PModal = document.getElementById('btnOpenP2PModal');
+  const btnCloseP2PModal = document.getElementById('btnCloseP2PModal');
+  const btnCoopOpenP2P = document.getElementById('btnCoopOpenP2P');
+  const coopBotCountSelect = document.getElementById('coopBotCountSelect') as HTMLSelectElement | null;
+  const coopStyleSelect = document.getElementById('coopStyleSelect') as HTMLSelectElement | null;
+  const p2pPlayersList = document.getElementById('p2pPlayersList');
   const modeCardButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-card[data-card-mode]'));
+  const extraModeChips = Array.from(document.querySelectorAll<HTMLButtonElement>('.extra-mode-chip[data-extra-mode]'));
+  const p2pModeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.p2p-mode-btn[data-p2p-mode]'));
+  const modeSelect = document.getElementById('modeSelect') as HTMLSelectElement | null;
 
-  const setModeCardsOpen = (open: boolean): void => {
-    if (modeCardsPanel) {
-      modeCardsPanel.classList.toggle('hidden', !open);
-    }
-    if (btnToggleModeCards) {
-      btnToggleModeCards.setAttribute('aria-expanded', open ? 'true' : 'false');
-      btnToggleModeCards.textContent = open ? '🎮 Режими ▴' : '🎮 Режими ▾';
-    }
+  const openModeModal = (): void => {
+    p2pModal?.classList.add('hidden');
+    modeModal?.classList.remove('hidden');
+  };
+  const closeModeModal = (): void => {
+    modeModal?.classList.add('hidden');
+  };
+  const openP2PModal = (): void => {
+    modeModal?.classList.add('hidden');
+    p2pModal?.classList.remove('hidden');
+    renderP2PRoster(game.getLobbyPlayers());
+  };
+  const closeP2PModal = (): void => {
+    p2pModal?.classList.add('hidden');
   };
 
-  if (btnToggleModeCards) {
-    btnToggleModeCards.addEventListener('click', () => {
-      const isHidden = modeCardsPanel?.classList.contains('hidden') ?? false;
-      setModeCardsOpen(isHidden);
+  if (btnOpenModeModal) {
+    btnOpenModeModal.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openModeModal();
     });
   }
+  if (btnCloseModeModal) btnCloseModeModal.addEventListener('click', closeModeModal);
+  if (modeModal) {
+    modeModal.addEventListener('click', (e) => {
+      if (e.target === modeModal) closeModeModal();
+    });
+  }
+
+  if (btnOpenP2PModal) {
+    btnOpenP2PModal.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openP2PModal();
+    });
+  }
+  if (btnCloseP2PModal) btnCloseP2PModal.addEventListener('click', closeP2PModal);
+  if (p2pModal) {
+    p2pModal.addEventListener('click', (e) => {
+      if (e.target === p2pModal) closeP2PModal();
+    });
+  }
+  if (btnCoopOpenP2P) {
+    btnCoopOpenP2P.addEventListener('click', () => {
+      openP2PModal();
+    });
+  }
+
+  // Co-op Enemy Bot Count & Style Selectors
+  const applyCoopSettings = (): void => {
+    const cnt = parseInt(coopBotCountSelect?.value || '10', 10) || 10;
+    const style = (coopStyleSelect?.value || 'squad') as CoopStyle;
+    game.setCoopConfig(cnt, style);
+  };
+  coopBotCountSelect?.addEventListener('change', applyCoopSettings);
+  coopStyleSelect?.addEventListener('change', applyCoopSettings);
 
   for (const cardBtn of modeCardButtons) {
     cardBtn.addEventListener('click', () => {
@@ -131,35 +181,72 @@ function bootstrapGame(): void {
       if (!target) return;
       if (target === 'custom') {
         if (customSquadBar) customSquadBar.classList.remove('hidden');
-        if (battleSizeSelect) battleSizeSelect.value = 'custom';
         const a = parseInt(alliesSlider?.value || '10', 10) || 10;
         const e = parseInt(enemiesSlider?.value || '15', 10) || 15;
         game.setBattleSize('custom', a, e);
       } else if (target === 'solo') {
         if (customSquadBar) customSquadBar.classList.add('hidden');
-        if (battleSizeSelect) battleSizeSelect.value = 'classic';
         game.battleSizePreset = 'classic';
         game.setMode('solo');
+        closeModeModal();
+      } else if (target === 'coop2' || target === 'coop3') {
+        if (customSquadBar) customSquadBar.classList.add('hidden');
+        game.setMode(target as GameMode);
       } else {
         if (customSquadBar) customSquadBar.classList.add('hidden');
         game.setMode(target as GameMode);
-      }
-      if (window.innerWidth <= 768 && target !== 'custom') {
-        setModeCardsOpen(false);
+        closeModeModal();
       }
     });
   }
 
-  if (modeSelect) {
-    modeSelect.value = game.mode;
-    modeSelect.addEventListener('change', () => {
-      const mode = modeSelect.value as GameMode;
-      if (mode !== 'solo' && mode !== 'team' && customSquadBar) {
-        customSquadBar.classList.add('hidden');
-      }
-      game.setMode(mode);
+  for (const chip of extraModeChips) {
+    chip.addEventListener('click', () => {
+      const target = chip.dataset.extraMode as GameMode | undefined;
+      if (!target) return;
+      if (customSquadBar) customSquadBar.classList.add('hidden');
+      game.setMode(target);
+      closeModeModal();
     });
   }
+
+  for (const btn of p2pModeBtns) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.p2pMode as GameMode | undefined;
+      if (!target) return;
+      game.setMode(target);
+      p2pModeBtns.forEach(b => b.classList.toggle('active', b === btn));
+    });
+  }
+
+  const renderP2PRoster = (players: CoopLobbyPlayer[]): void => {
+    if (!p2pPlayersList) return;
+    const list = players.length > 0
+      ? players
+      : [{ slot: 1 as const, peerId: 'host', nick: game.localPlayerNick, team: 'player' as const, unitId: null, ready: game.hostReady }];
+    p2pPlayersList.innerHTML = '';
+    for (const p of list) {
+      const li = document.createElement('li');
+      li.className = 'p2p-player-row';
+      const dot = document.createElement('span');
+      dot.className = `p2p-slot-dot slot-${p.slot}`;
+      dot.textContent = `P${p.slot}`;
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'p2p-player-name';
+      nameSpan.textContent = `${p.nick}${p.slot === 1 ? ' (Хост)' : ''}`;
+      const teamSpan = document.createElement('span');
+      teamSpan.className = 'p2p-player-team';
+      teamSpan.textContent = `${p.team === 'player' ? '🔴 Червоні' : '🟢 Зелені'}${p.ready ? ' ✅' : ''}`;
+      li.append(dot, nameSpan, teamSpan);
+      p2pPlayersList.appendChild(li);
+    }
+    p2pModeBtns.forEach(b => b.classList.toggle('active', b.dataset.p2pMode === game.mode));
+  };
+
+  game.onLobbyPlayersChange = (players) => {
+    renderP2PRoster(players);
+  };
+  renderP2PRoster(game.getLobbyPlayers());
 
   // 3. Map Selector
   const mapSelect = document.getElementById('mapSelect') as HTMLSelectElement | null;
@@ -348,7 +435,7 @@ function bootstrapGame(): void {
     btnPauseMenu.addEventListener('click', (e) => {
       e.stopPropagation();
       game.returnToMainMenu();
-      setModeCardsOpen(true);
+      openModeModal();
     });
   }
 
@@ -388,6 +475,12 @@ function bootstrapGame(): void {
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (modeModal && !modeModal.classList.contains('hidden')) {
+        closeModeModal();
+      }
+      if (p2pModal && !p2pModal.classList.contains('hidden')) {
+        closeP2PModal();
+      }
       if (rulesModal && !rulesModal.classList.contains('hidden')) {
         closeRulesModal();
       }
@@ -435,6 +528,7 @@ function bootstrapGame(): void {
   const updateHudNick = (name: string): void => {
     const label = name.trim() || 'Сніговик';
     if (hudPlayerNick) hudPlayerNick.textContent = `👤 ${label}`;
+    game.setLocalNickname(label);
   };
 
   const savedName = leaderboard.getSavedPlayerName();

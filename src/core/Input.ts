@@ -108,7 +108,9 @@ export class InputHandler {
       if ((code === 'KeyP' || code === 'Escape') && !e.repeat) {
         const rulesOpen = !document.getElementById('rulesModal')?.classList.contains('hidden');
         const lbOpen = !document.getElementById('leaderboardModal')?.classList.contains('hidden');
-        if (!rulesOpen && !lbOpen) {
+        const modeOpen = !document.getElementById('modeModal')?.classList.contains('hidden');
+        const p2pOpen = !document.getElementById('p2pModal')?.classList.contains('hidden');
+        if (!rulesOpen && !lbOpen && !modeOpen && !p2pOpen) {
           e.preventDefault();
           this.onTogglePause?.();
           return;

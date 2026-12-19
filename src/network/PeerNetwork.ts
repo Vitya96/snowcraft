@@ -1,7 +1,7 @@
-// === PEERJS WEBRTC P2P SERVERLESS NETWORKING ===
-// Allows 100% static hosting on GitHub Pages with zero backend servers.
-// Host acts as authoritative simulation peer (Team Red);
-// Guest sends continuous GUEST_INPUT packets (Team Green) & receives authoritative STATE_SYNC.
+// === PEERJS WEBRTC P2P SERVERLESS NETWORKING (UP TO 3 PLAYERS IN ONE ROOM!) ===
+// Host acts as authoritative simulation peer (P1);
+// Up to 2 remote Guests (P2 & P3) connect via WebRTC DataChannels, stream GUEST_INPUT,
+// and receive authoritative STATE_SYNC broadcasts with zero backend servers.
 
 import Peer, { DataConnection } from 'peerjs';
 import { NetworkMessage } from '../types';
@@ -10,20 +10,23 @@ export type ConnectionRole = 'host' | 'guest';
 
 export class PeerNetwork {
   private peer: Peer | null = null;
-  private conn: DataConnection | null = null;
+  private hostConns: Map<string, DataConnection> = new Map();
+  private clientConn: DataConnection | null = null;
+  public readonly maxGuests: number = 2; // Host + up to 2 guests = 3 human players max
 
   public isHost: boolean = false;
   public roomCode: string | null = null;
   public isConnected: boolean = false;
 
-  public onMessage?: (msg: NetworkMessage) => void;
+  public onMessage?: (msg: NetworkMessage, peerId: string) => void;
+  public onPeerConnected?: (peerId: string) => void;
+  public onPeerDisconnected?: (peerId: string) => void;
 
   // Multi-subscriber event lists so Game and UI (main.ts) never overwrite each other
   private connectedListeners: Array<(role: ConnectionRole) => void> = [];
   private disconnectedListeners: Array<() => void> = [];
   private errorListeners: Array<(err: string) => void> = [];
 
-  // Backward-compatible property setters that register listeners cleanly
   public set onConnected(fn: ((role: ConnectionRole) => void) | undefined) {
     if (fn) this.connectedListeners.push(fn);
   }
@@ -35,6 +38,26 @@ export class PeerNetwork {
   }
 
   constructor() {}
+
+  public get connectedGuestCount(): number {
+    if (this.isHost) {
+      let openCount = 0;
+      for (const c of this.hostConns.values()) {
+        if (c.open) openCount++;
+      }
+      return openCount;
+    }
+    return this.isConnected ? 1 : 0;
+  }
+
+  public getConnectedPeerIds(): string[] {
+    if (!this.isHost) return [];
+    const ids: string[] = [];
+    for (const [id, conn] of this.hostConns.entries()) {
+      if (conn.open) ids.push(id);
+    }
+    return ids;
+  }
 
   private emitConnected(role: ConnectionRole): void {
     for (const fn of this.connectedListeners) {
@@ -67,7 +90,7 @@ export class PeerNetwork {
   }
 
   /**
-   * Host creates a room with short code (strictly Team Red)
+   * Host creates a room with short code (accepts up to 2 remote peers -> 3 human players total!)
    */
   public createRoom(onReady: (code: string) => void): void {
     this.disconnect();
@@ -84,13 +107,24 @@ export class PeerNetwork {
     });
 
     this.peer.on('connection', (connection) => {
-      console.log('[PeerJS] Incoming guest connection...');
-      // Close any stale previous connection cleanly
-      if (this.conn && this.conn !== connection) {
-        try { this.conn.close(); } catch (_) {}
+      const remoteId = connection.peer;
+      console.log('[PeerJS] Incoming guest connection:', remoteId);
+
+      // Clean up closed stale connections before checking capacity
+      for (const [pid, c] of this.hostConns.entries()) {
+        if (!c.open && pid !== remoteId) {
+          this.hostConns.delete(pid);
+        }
       }
-      this.conn = connection;
-      this.setupConnectionHandlers(connection, 'host');
+
+      if (!this.hostConns.has(remoteId) && this.hostConns.size >= this.maxGuests) {
+        console.warn('[PeerJS] Room is full (max 3 players). Rejecting:', remoteId);
+        try { connection.close(); } catch (_) {}
+        return;
+      }
+
+      this.hostConns.set(remoteId, connection);
+      this.setupHostConnectionHandlers(connection);
     });
 
     this.peer.on('disconnected', () => {
@@ -103,6 +137,7 @@ export class PeerNetwork {
     this.peer.on('close', () => {
       if (this.isConnected) {
         this.isConnected = false;
+        this.hostConns.clear();
         this.emitDisconnected();
       }
     });
@@ -118,7 +153,7 @@ export class PeerNetwork {
   }
 
   /**
-   * Guest joins an existing room by code (strictly Team Green)
+   * Guest joins an existing room by code
    */
   public joinRoom(code: string, onSuccess: () => void): void {
     this.disconnect();
@@ -135,8 +170,8 @@ export class PeerNetwork {
         reliable: true
       });
 
-      this.conn = connection;
-      this.setupConnectionHandlers(connection, 'guest', onSuccess);
+      this.clientConn = connection;
+      this.setupClientConnectionHandlers(connection, onSuccess);
     });
 
     this.peer.on('disconnected', () => {
@@ -155,24 +190,71 @@ export class PeerNetwork {
 
     this.peer.on('error', (err) => {
       console.error('[PeerJS] Guest error:', err);
-      let userMsg = 'Failed to connect to room';
+      let userMsg = 'Не вдалося підключитися до кімнати';
       if (err.type === 'peer-unavailable') {
-        userMsg = 'Room code not found. Check the code or ensure Host is active.';
+        userMsg = 'Кімнату не знайдено. Перевір код або переконайся, що Хост онлайн.';
       }
       this.emitError(userMsg);
     });
   }
 
-  private setupConnectionHandlers(
-    conn: DataConnection,
-    role: ConnectionRole,
-    onOpenExtra?: () => void
-  ): void {
+  private setupHostConnectionHandlers(conn: DataConnection): void {
+    const peerId = conn.peer;
+
     const handleOpen = () => {
-      if (this.conn !== conn) return;
-      console.log(`[PeerJS] DataChannel OPEN (${role})`);
+      if (this.hostConns.get(peerId) !== conn) return;
+      console.log(`[PeerJS] Host DataChannel OPEN for guest: ${peerId}`);
       this.isConnected = true;
-      this.emitConnected(role);
+      this.onPeerConnected?.(peerId);
+      this.emitConnected('host');
+    };
+
+    if (conn.open) {
+      handleOpen();
+    } else {
+      conn.on('open', handleOpen);
+    }
+
+    conn.on('data', (data) => {
+      if (this.hostConns.get(peerId) !== conn) return;
+      if (this.onMessage && data && typeof data === 'object') {
+        this.onMessage(data as NetworkMessage, peerId);
+      }
+    });
+
+    const handleDrop = () => {
+      if (this.hostConns.get(peerId) !== conn) return;
+      console.log(`[PeerJS] Guest disconnected: ${peerId}`);
+      this.hostConns.delete(peerId);
+      this.isConnected = this.connectedGuestCount > 0;
+      this.onPeerDisconnected?.(peerId);
+      if (!this.isConnected) {
+        this.emitDisconnected();
+      }
+    };
+
+    conn.on('close', handleDrop);
+    conn.on('error', (err) => {
+      console.error(`[PeerJS] Host DataChannel error (${peerId}):`, err);
+      this.emitError(err.message || 'Peer connection error');
+      handleDrop();
+    });
+    conn.on('iceStateChanged', (iceState) => {
+      if (this.hostConns.get(peerId) !== conn) return;
+      if (iceState === 'failed' || iceState === 'closed') {
+        handleDrop();
+      }
+    });
+  }
+
+  private setupClientConnectionHandlers(conn: DataConnection, onOpenExtra?: () => void): void {
+    const hostId = conn.peer;
+
+    const handleOpen = () => {
+      if (this.clientConn !== conn) return;
+      console.log('[PeerJS] Guest DataChannel OPEN');
+      this.isConnected = true;
+      this.emitConnected('guest');
       onOpenExtra?.();
     };
 
@@ -183,56 +265,81 @@ export class PeerNetwork {
     }
 
     conn.on('data', (data) => {
-      if (this.conn !== conn) return;
+      if (this.clientConn !== conn) return;
       if (this.onMessage && data && typeof data === 'object') {
-        this.onMessage(data as NetworkMessage);
+        this.onMessage(data as NetworkMessage, hostId);
       }
     });
 
-    conn.on('close', () => {
-      if (this.conn !== conn) return;
-      console.log(`[PeerJS] DataChannel closed (${role})`);
+    const handleDrop = () => {
+      if (this.clientConn !== conn) return;
+      console.log('[PeerJS] Guest DataChannel closed');
       this.isConnected = false;
-      this.conn = null;
+      this.clientConn = null;
       this.emitDisconnected();
-    });
+    };
 
+    conn.on('close', handleDrop);
     conn.on('error', (err) => {
-      if (this.conn !== conn) return;
-      console.error(`[PeerJS] DataChannel error (${role}):`, err);
-      this.isConnected = false;
+      console.error('[PeerJS] Guest DataChannel error:', err);
       this.emitError(err.message || 'Peer connection error');
-      this.emitDisconnected();
+      handleDrop();
     });
-
-    // Monitor ICE connection drops so silent drops are surfaced immediately
     conn.on('iceStateChanged', (iceState) => {
-      if (this.conn !== conn) return;
-      if (iceState === 'failed' || iceState === 'disconnected' || iceState === 'closed') {
-        console.warn(`[PeerJS] ICE state changed to ${iceState} (${role})`);
-        if (iceState === 'failed' || iceState === 'closed') {
-          this.isConnected = false;
-          this.emitDisconnected();
-        }
+      if (this.clientConn !== conn) return;
+      if (iceState === 'failed' || iceState === 'closed') {
+        handleDrop();
       }
     });
   }
 
+  /**
+   * Broadcasts to all open guest peers (Host) or sends to Host (Guest)
+   */
   public send(msg: NetworkMessage): void {
-    if (this.conn && this.conn.open) {
+    if (this.isHost) {
+      for (const conn of this.hostConns.values()) {
+        if (conn.open) {
+          try {
+            conn.send(msg);
+          } catch (e) {
+            console.warn('[PeerJS] Broadcast send error:', e);
+          }
+        }
+      }
+    } else if (this.clientConn && this.clientConn.open) {
       try {
-        this.conn.send(msg);
+        this.clientConn.send(msg);
       } catch (e) {
-        console.warn('[PeerJS] Send error:', e);
+        console.warn('[PeerJS] Guest send error:', e);
+      }
+    }
+  }
+
+  /**
+   * Host sends a targeted message to one specific connected guest peer
+   */
+  public sendTo(peerId: string, msg: NetworkMessage): void {
+    if (!this.isHost) return;
+    const conn = this.hostConns.get(peerId);
+    if (conn && conn.open) {
+      try {
+        conn.send(msg);
+      } catch (e) {
+        console.warn(`[PeerJS] sendTo(${peerId}) error:`, e);
       }
     }
   }
 
   public disconnect(): void {
     const wasConnected = this.isConnected;
-    if (this.conn) {
-      const oldConn = this.conn;
-      this.conn = null;
+    for (const conn of this.hostConns.values()) {
+      try { conn.close(); } catch (_) {}
+    }
+    this.hostConns.clear();
+    if (this.clientConn) {
+      const oldConn = this.clientConn;
+      this.clientConn = null;
       try { oldConn.close(); } catch (_) {}
     }
     if (this.peer) {

@@ -49,6 +49,8 @@ export interface UnitRenderData {
   armInjuryTimer?: number;
   faceWashTimer?: number;
   frostBlindTimer?: number;
+  playerSlot?: 1 | 2 | 3;
+  playerNick?: string;
 }
 
 export interface CorpseRenderData {
@@ -694,43 +696,61 @@ export class AssetManager {
       ctx.scale(1.06, 0.72);
     }
 
-    // 1. High-Visibility Controlled Unit Base Halo (Pulsing Radial Shadow + Luminous Ring)
-    if (isSelected && !isKnockedOut) {
+    // 1. Co-op Distinct Hero Ring (P1 Gold, P2 Cyan, P3 Lime) OR Standard Controlled Unit Halo
+    if (!isKnockedOut && (isSelected || u.playerSlot)) {
       const now = Date.now();
       const pulse = 0.84 + Math.sin(now * 0.008) * 0.16;
-      const ringScale = 1 + Math.sin(now * 0.008) * 0.07;
+      const ringScale = isSelected ? 1 + Math.sin(now * 0.008) * 0.07 : 1;
       const isRedTeam = u.team === 'player';
+
+      const slotColor = u.playerSlot === 1
+        ? '#facc15' // P1 Gold
+        : u.playerSlot === 2
+          ? '#38bdf8' // P2 Cyan
+          : u.playerSlot === 3
+            ? '#84cc16' // P3 Lime
+            : isRedTeam ? '#FFD700' : '#00FFC8';
 
       ctx.save();
 
-      // Soft radial ambient halo on the snow beneath feet
-      const haloGrad = ctx.createRadialGradient(0, 16, 4, 0, 16, 28 * ringScale);
-      if (isRedTeam) {
-        haloGrad.addColorStop(0, 'rgba(255, 215, 0, 0.6)');
-        haloGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.35)');
-        haloGrad.addColorStop(1, 'rgba(255, 215, 0, 0)');
-      } else {
-        haloGrad.addColorStop(0, 'rgba(0, 255, 200, 0.7)');
-        haloGrad.addColorStop(0.55, 'rgba(132, 255, 92, 0.35)');
-        haloGrad.addColorStop(1, 'rgba(0, 255, 200, 0)');
+      if (isSelected) {
+        // Soft radial ambient halo on the snow beneath feet
+        const haloGrad = ctx.createRadialGradient(0, 16, 4, 0, 16, 28 * ringScale);
+        if (u.playerSlot === 2) {
+          haloGrad.addColorStop(0, 'rgba(56, 189, 248, 0.65)');
+          haloGrad.addColorStop(0.55, 'rgba(125, 211, 252, 0.3)');
+          haloGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        } else if (u.playerSlot === 3) {
+          haloGrad.addColorStop(0, 'rgba(132, 204, 22, 0.65)');
+          haloGrad.addColorStop(0.55, 'rgba(190, 242, 100, 0.3)');
+          haloGrad.addColorStop(1, 'rgba(132, 204, 22, 0)');
+        } else if (isRedTeam) {
+          haloGrad.addColorStop(0, 'rgba(255, 215, 0, 0.6)');
+          haloGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.35)');
+          haloGrad.addColorStop(1, 'rgba(255, 215, 0, 0)');
+        } else {
+          haloGrad.addColorStop(0, 'rgba(0, 255, 200, 0.7)');
+          haloGrad.addColorStop(0.55, 'rgba(132, 255, 92, 0.35)');
+          haloGrad.addColorStop(1, 'rgba(0, 255, 200, 0)');
+        }
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 16, 27 * ringScale, 12.5 * ringScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Animated pulsing outer ring
+        ctx.globalAlpha = 0.65 * pulse;
+        ctx.strokeStyle = slotColor;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 16, 22 * ringScale, 10 * ringScale, 0, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      ctx.fillStyle = haloGrad;
-      ctx.beginPath();
-      ctx.ellipse(0, 16, 27 * ringScale, 12.5 * ringScale, 0, 0, Math.PI * 2);
-      ctx.fill();
 
-      // Animated pulsing outer ring
-      ctx.globalAlpha = 0.65 * pulse;
-      ctx.strokeStyle = isRedTeam ? '#38bdf8' : '#84ff5c';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(0, 16, 22 * ringScale, 10 * ringScale, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Crisp inner glowing ring
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = isRedTeam ? '#FFD700' : '#00FFC8';
-      ctx.lineWidth = 2.8;
+      // Crisp inner colored hero ring (always visible for P1/P2/P3 Co-op heroes!)
+      ctx.globalAlpha = isSelected ? 1 : 0.88;
+      ctx.strokeStyle = slotColor;
+      ctx.lineWidth = isSelected ? 2.8 : 2.2;
       ctx.beginPath();
       ctx.ellipse(0, 16, 18, 8, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -1447,45 +1467,60 @@ export class AssetManager {
       ctx.restore();
     }
 
-    // 11c. High-Visibility Overhead Pointer Arrow + "ТИ" Pill Badge (local controlled unit ONLY)
-    if (isSelected && !isKnockedOut) {
-      const bob = Math.sin(Date.now() * 0.0085) * 3.2;
+    // 11c. Co-op Hero Nickname Badge & High-Visibility Overhead Pointer Arrow ("ТИ")
+    if (!isKnockedOut && (isSelected || u.playerSlot)) {
+      const bob = isSelected ? Math.sin(Date.now() * 0.0085) * 3.2 : 0;
       const isRedTeam = u.team === 'player';
       const tipY = (archetypeRole === 'sniper' ? -44 : -39) + bob;
+      const slotBorder = u.playerSlot === 1
+        ? '#facc15'
+        : u.playerSlot === 2
+          ? '#38bdf8'
+          : u.playerSlot === 3
+            ? '#84cc16'
+            : isRedTeam ? '#FFD700' : '#00FFC8';
 
       ctx.save();
 
-      // Crisp downward pointer triangle just above the pom-pom hat
-      ctx.fillStyle = isRedTeam ? '#FFD700' : '#00FFC8';
-      ctx.strokeStyle = isRedTeam ? '#7C2D12' : '#064E3B';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(0, tipY);
-      ctx.lineTo(-6.5, tipY - 8.5);
-      ctx.lineTo(6.5, tipY - 8.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      if (isSelected) {
+        // Crisp downward pointer triangle just above the pom-pom hat
+        ctx.fillStyle = slotBorder;
+        ctx.strokeStyle = isRedTeam ? '#7C2D12' : '#064E3B';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, tipY);
+        ctx.lineTo(-6.5, tipY - 8.5);
+        ctx.lineTo(6.5, tipY - 8.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
 
-      // Compact rounded "ТИ" pill badge directly above the arrow
-      const pillW = 30;
+      const labelText = u.playerSlot
+        ? (u.playerNick ? `P${u.playerSlot} ${u.playerNick.slice(0, 10)}` : `P${u.playerSlot}${isSelected ? ' • ТИ' : ''}`)
+        : 'ТИ';
+
+      ctx.font = '800 9.5px "Segoe UI", system-ui, sans-serif';
+      const textW = ctx.measureText(labelText).width;
+      const pillW = Math.max(30, Math.ceil(textW + 14));
       const pillH = 15;
       const pillX = -pillW / 2;
-      const pillY = tipY - 25.5;
+      const pillY = isSelected ? tipY - 25.5 : tipY - 17;
 
-      ctx.fillStyle = isRedTeam ? 'rgba(201, 48, 48, 0.94)' : 'rgba(20, 128, 72, 0.94)';
-      ctx.strokeStyle = isRedTeam ? '#FFD700' : '#00FFC8';
+      ctx.fillStyle = u.playerSlot
+        ? 'rgba(12, 26, 52, 0.88)'
+        : isRedTeam ? 'rgba(201, 48, 48, 0.94)' : 'rgba(20, 128, 72, 0.94)';
+      ctx.strokeStyle = slotBorder;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.roundRect(pillX, pillY, pillW, pillH, 7.5);
       ctx.fill();
       ctx.stroke();
 
-      ctx.font = '900 9.5px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('ТИ', 0, pillY + pillH / 2 + 0.5);
+      ctx.fillText(labelText, 0, pillY + pillH / 2 + 0.5);
 
       ctx.restore();
     }

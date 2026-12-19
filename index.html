@@ -195,57 +195,44 @@
   </div>
 
   <div id="app">
-    <!-- Top Frosted-Glass Menu Shell (100% Outside & Above Canvas — 0px Overlap!) -->
-    <div class="top-hud-shell">
-      <header class="game-header">
-        <div class="header-title">
-          <span class="snow-icon">⛄</span>
-          <div class="brand-lockup">
-            <h1>SNOWCRAFT</h1>
-            <span class="brand-author">by Viktor</span>
+    <!-- Slim Single-Row Frosted-Glass Top Bar (~54px — Maximizes Visible Canvas Area!) -->
+    <div class="top-hud-shell slim-hud-shell">
+      <header class="slim-header" id="floatingHud">
+        <!-- Left: Compact Logo + Mode Modal Trigger + P2P Modal Trigger -->
+        <div class="slim-left">
+          <div class="header-title">
+            <span class="snow-icon">⛄</span>
+            <div class="brand-lockup">
+              <h1>SNOWCRAFT</h1>
+              <span class="brand-author">by Viktor</span>
+            </div>
           </div>
-          <span id="netBadge" class="badge">Solo</span>
-          <button id="hudPlayerNick" class="nick-pill" title="Натисни, щоб змінити нікнейм або відкрити рейтинг">👤 Сніговик</button>
+
+          <button id="btnOpenModeModal" class="slim-pill-btn mode-trigger-btn" type="button" title="Вибрати режим гри, карту та складність">
+            <span class="pill-ico">🎮</span>
+            <span class="pill-prefix">Режим:</span>
+            <b id="headerModeLabel">Класичний бій</b>
+          </button>
+
+          <button id="btnOpenP2PModal" class="slim-pill-btn p2p-trigger-btn" type="button" title="Мультиплеєр та Кооп P2P (до 3 гравців в кімнаті)">
+            <span>👥 P2P</span>
+            <span id="p2pHeaderCount" class="p2p-count-dot hidden"></span>
+          </button>
+
+          <button id="hudPlayerNick" class="nick-pill" title="Змінити нікнейм або відкрити рейтинг">👤 Сніговик</button>
         </div>
 
-        <div class="header-controls">
-          <span class="snow-cap-wrap">
-            <select id="battleSizeSelect" class="ui-select battle-size-select" title="Режим битви (масштаб загонів)">
-              <option value="classic" selected>⚔️ Класичний (3 vs 3)</option>
-              <option value="platoon">🪖 Тактичний взвод (10 vs 10)</option>
-              <option value="custom">⚙️ Кастомний (до 60 бійців)</option>
-            </select>
-          </span>
+        <!-- Center: Compact Score & Timer Capsule + Active Mode Micro-HUD (Defense/Turret/Reserve) -->
+        <div class="slim-center">
+          <div class="score-timer-capsule">
+            <span class="cap-team red">🔴 <b id="playerCount">3</b></span>
+            <span class="cap-sep">|</span>
+            <span class="cap-timer" id="spawnBadge"><b id="spawnTimer">00:08</b></span>
+            <span class="cap-sep">|</span>
+            <span class="cap-team green"><b id="enemyCount">3</b> 🟢</span>
+          </div>
 
-          <select id="difficultySelect" class="ui-select" title="Складність ботів">
-            <option value="easy">🟢 Easy</option>
-            <option value="normal" selected>🟡 Normal</option>
-            <option value="hard">🔴 Hard</option>
-          </select>
-
-          <select id="modeSelect" class="ui-select" title="Режим гри">
-            <option value="solo" selected>❄️ Класичний бій</option>
-            <option value="fortress_defense">🏰 Оборона фортеці</option>
-            <option value="assault">⚔️ Штурм фортеці</option>
-            <option value="defense_line">💣 Лінія оборони (10×10)</option>
-            <option value="duel">🤝 1 vs 1 Duel (P2P)</option>
-            <option value="team">👥 Team with Bots (P2P)</option>
-            <option value="horde">🌊 Endless Horde</option>
-            <option value="trench_warfare">🪖 Trench Warfare (Окопи)</option>
-          </select>
-
-          <button id="btnToggleModeCards" class="ui-btn mode-cards-toggle-btn" type="button" aria-expanded="true" title="Показати або згорнути картки вибору режиму">🎮 Режими ▴</button>
-
-          <select id="mapSelect" class="ui-select" title="Карта">
-            <option value="0" selected>🌲 Snowy Meadow</option>
-            <option value="1">⛸️ Frozen Ice Lake</option>
-            <option value="2">🏰 Pine Fortress</option>
-            <option value="3">💨 Blizzard Ridge</option>
-            <option value="4">🛡️ Defense Line</option>
-            <option value="5">🪖 Trench Warfare</option>
-          </select>
-
-          <!-- Mode-specific action controls (shown only in relevant modes) -->
+          <!-- Mode-specific compact inline controls (visible only in Defense Line / Fortress Defense / Trench / Horde) -->
           <div id="defenseHUD" class="mode-extra-hud hidden">
             <span class="extra-pill red">💣 <b id="cannonRedHp">500</b></span>
             <span class="extra-pill timer">⏳ <b id="reinforceTimer">00:07</b></span>
@@ -271,15 +258,101 @@
             <span class="extra-pill">🌊 <b id="hordeWave">0</b></span>
             <span class="extra-pill">💀 <b id="hordeScore">0</b></span>
           </div>
+        </div>
 
-          <button id="soundBtn" class="ui-btn icon-btn" title="Звук">🔊</button>
-          <button id="restartBtn" class="ui-btn primary-btn snow-cap-btn" title="Перезапустити бій">↺</button>
+        <!-- Right: Ready Primary CTA + Compact Icon Buttons -->
+        <div class="slim-right">
+          <button id="btnReady" class="hud-ready-btn hidden" title="Підтвердити розстановку та почати бій">▶ Готовий!</button>
+          <button id="btnPause" class="slim-icon-btn" type="button" title="Пауза проти ботів (Esc або P)" aria-label="Пауза">⏸</button>
+          <button id="btnLeaderboard" class="slim-icon-btn" type="button" title="Глобальний рейтинг та рекорди" aria-label="Рекорди">🏆</button>
+          <button id="btnRules" class="slim-icon-btn" type="button" title="Правила та керування" aria-label="Правила">📖</button>
+          <button id="soundBtn" class="slim-icon-btn" type="button" title="Увімкнути / вимкнути звук" aria-label="Звук">🔊</button>
+          <button id="restartBtn" class="slim-icon-btn" type="button" title="Перезапустити бій" aria-label="Перезапустити">↺</button>
         </div>
       </header>
+    </div>
 
-      <!-- Interactive Mode Selection Cards (Clear Ukrainian Titles, Subtitles & Objective Badges) -->
-      <section id="modeCardsPanel" class="mode-cards-panel" aria-label="Вибір режиму гри">
-        <div class="mode-cards-grid">
+    <!-- Frosted Ice-Glass Framed Battlefield Stage (Immediately Below Slim Header — Fills Viewport!) -->
+    <div class="frost-canvas-frame">
+      <div class="canvas-wrapper">
+        <canvas id="gameCanvas" width="1280" height="720"></canvas>
+
+        <!-- Singleplayer Pause Frosted-Glass Overlay (Solo / Bot Matches Only) -->
+        <div id="pauseOverlay" class="pause-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+          <div class="pause-card">
+            <h2 id="pauseTitle">⏸ Гра на паузі</h2>
+            <p class="pause-sub">Натисніть Esc, P або «Продовжити», щоб повернутися в бій</p>
+            <div class="pause-actions">
+              <button id="btnPauseResume" class="ui-btn success-btn snow-cap-btn pause-action-btn">▶ Продовжити</button>
+              <button id="btnPauseRestart" class="ui-btn primary-btn snow-cap-btn pause-action-btn">↺ Перезапустити</button>
+              <button id="btnPauseMenu" class="ui-btn pause-menu-btn pause-action-btn">🏠 В головне меню</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Match End Win/Defeat Modal Overlay -->
+        <div id="statusBanner" class="status-banner hidden">
+          <h2 id="bannerTitle">Червоні Перемогли!</h2>
+          <p id="bannerDesc">Усі бійці супротивника переможені!</p>
+          <div id="bannerStats" class="banner-stats"></div>
+          <div class="banner-save-row">
+            <input type="text" id="bannerNameInput" class="lb-name-input" placeholder="Твій нікнейм" maxlength="18" />
+            <button id="btnBannerSaveScore" class="ui-btn save-score-btn snow-cap-btn">🏆 Зберегти рекорд</button>
+          </div>
+          <span id="bannerSaveStatus" class="lb-status-msg"></span>
+          <button id="bannerActionBtn" class="ui-btn primary-btn snow-cap-btn">↺ Грати знову</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Slim Low-Opacity Keybind Strip BELOW Canvas (Hidden on Small Touch Screens) -->
+    <div class="bottom-ability-strip" aria-label="Підказки клавіш та перезарядка">
+      <span class="ab-pill" title="Утримуй Space або Shift: щит із санчат/льоду"><kbd>Space</kbd> <b id="abShield">🛡️ 2/2</b></span>
+      <span class="ab-pill" title="Клавіша C: побудувати снігову стіну 45 HP"><kbd>C</kbd> <b id="abWall">🧱 0/2</b></span>
+      <span class="ab-pill" title="Клавіша X: слизький лід"><kbd>X</kbd> <b id="abIce">🧊 Лід</b></span>
+      <span class="ab-pill" title="Клавіша Q: важка крижана брила"><kbd>Q</kbd> <b id="abBoulder">🎳 Брила</b></span>
+      <span class="ab-pill" title="Клавіша F: поштовх у ближньому бою або гарячий термос союзнику"><kbd>F</kbd> <b id="abThermos">☕ Термос</b></span>
+      <span class="ab-pill hint-ab" title="Клавіша G: сніговий кулемет в Обороні фортеці"><kbd>G</kbd> <b>🔫 Кулемет</b></span>
+      <span class="ab-pill hint-ab" title="Клавіша R: виклик підкріплення в Обороні фортеці на 100%"><kbd>R</kbd> <b>⭐ Резерв</b></span>
+      <span class="ab-pill hint-ab" title="Швидкий 3-кратний клік ЛКМ: залп віялом"><kbd>3×ЛКМ</kbd> <b>💦 Віяло</b></span>
+      <span class="ab-pill hint-ab" title="Пауза у грі проти ботів"><kbd>Esc/P</kbd> <b>⏸ Пауза</b></span>
+    </div>
+  </div>
+
+  <!-- Frosted-Glass Mode Selection Modal ("Вибір режиму") -->
+  <div id="modeModal" class="rules-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modeModalTitle">
+    <div class="rules-modal-card mode-modal-card">
+      <div class="rules-modal-header">
+        <h2 id="modeModalTitle">🎮 Вибір режиму гри</h2>
+        <button id="btnCloseModeModal" class="rules-close-btn" aria-label="Закрити вибір режиму" title="Закрити (Esc)">✖</button>
+      </div>
+
+      <div class="rules-modal-body mode-modal-body">
+        <!-- Difficulty & Map Controls Inside Modal (Zero Header Clutter!) -->
+        <div class="mode-modal-settings">
+          <label class="modal-field">
+            <span>🎯 Складність ботів:</span>
+            <select id="difficultySelect" class="ui-select" title="Складність ботів">
+              <option value="easy">🟢 Easy</option>
+              <option value="normal" selected>🟡 Normal</option>
+              <option value="hard">🔴 Hard</option>
+            </select>
+          </label>
+          <label class="modal-field">
+            <span>🗺️ Карта:</span>
+            <select id="mapSelect" class="ui-select" title="Карта">
+              <option value="0" selected>🌲 Snowy Meadow</option>
+              <option value="1">⛸️ Frozen Ice Lake</option>
+              <option value="2">🏰 Pine Fortress</option>
+              <option value="3">💨 Blizzard Ridge</option>
+              <option value="4">🛡️ Defense Line</option>
+              <option value="5">🪖 Trench Warfare</option>
+            </select>
+          </label>
+        </div>
+
+        <!-- 7 Clear Ukrainian Mode Cards (5 Core + 2 Co-op vs Bots) -->
+        <div class="mode-cards-grid mode-modal-grid">
           <button type="button" class="mode-card" data-card-mode="fortress_defense" aria-pressed="false">
             <div class="mode-card-head">
               <span class="mode-card-title">🏰 Оборона фортеці</span>
@@ -319,113 +392,118 @@
             <p class="mode-card-sub">Налаштуй кількість бійців сам (до 60 юнітів одночасно на полі).</p>
             <span class="mode-card-badge badge-custom">⚙️ Вільні правила</span>
           </button>
-        </div>
-      </section>
 
-      <!-- Custom Squad Size Sliders (Shown Only When 'Свій бій' / Custom Is Active) -->
-      <div id="customSquadBar" class="custom-squad-bar hidden">
-        <label class="squad-slider-group">
-          <span>🔴 Союзники:</span>
-          <input type="range" id="alliesCountSlider" min="1" max="30" value="10" />
-          <b id="alliesCountVal">10</b>
-        </label>
-        <label class="squad-slider-group">
-          <span>🟢 Вороги:</span>
-          <input type="range" id="enemiesCountSlider" min="1" max="30" value="15" />
-          <b id="enemiesCountVal">15</b>
-        </label>
-        <button id="btnApplyCustomSquad" class="ui-btn primary-btn snow-cap-btn">🚀 Почати бій</button>
+          <button type="button" class="mode-card" data-card-mode="coop2" aria-pressed="false">
+            <div class="mode-card-head">
+              <span class="mode-card-title">🤝 Кооп 2 проти ботів</span>
+            </div>
+            <p class="mode-card-sub">Грайте вдвох в одній команді проти загону або хвиль ботів.</p>
+            <span class="mode-card-badge badge-coop">🤝 2 гравці vs Боти</span>
+          </button>
+
+          <button type="button" class="mode-card" data-card-mode="coop3" aria-pressed="false">
+            <div class="mode-card-head">
+              <span class="mode-card-title">🤝 Кооп 3 проти ботів</span>
+            </div>
+            <p class="mode-card-sub">Командний бій утрьох проти сильного загону ботів (або хвиль).</p>
+            <span class="mode-card-badge badge-coop3">🤝 3 гравці vs Боти</span>
+          </button>
+        </div>
+
+        <!-- Co-op Bot Count & Format Config (Visible when Кооп 2/3 selected) -->
+        <div id="coopSettingsBar" class="custom-squad-bar coop-settings-bar hidden">
+          <label class="modal-field">
+            <span>🤖 Ворожі боти:</span>
+            <select id="coopBotCountSelect" class="ui-select">
+              <option value="6">6 ботів</option>
+              <option value="10" selected>10 ботів</option>
+              <option value="15">15 ботів</option>
+              <option value="25">25 ботів</option>
+            </select>
+          </label>
+          <label class="modal-field">
+            <span>🌊 Формат:</span>
+            <select id="coopStyleSelect" class="ui-select">
+              <option value="squad" selected>⚔️ Загін ботів</option>
+              <option value="waves">🌊 Хвилі штурму (5 хвиль)</option>
+            </select>
+          </label>
+          <button id="btnCoopOpenP2P" type="button" class="ui-btn success-btn">👥 Запросити друзів (P2P)</button>
+        </div>
+
+        <!-- Custom Squad Size Sliders (Visible when Свій бій selected; max 60 total) -->
+        <div id="customSquadBar" class="custom-squad-bar hidden">
+          <label class="squad-slider-group">
+            <span>🔴 Союзники:</span>
+            <input type="range" id="alliesCountSlider" min="1" max="30" value="10" />
+            <b id="alliesCountVal">10</b>
+          </label>
+          <label class="squad-slider-group">
+            <span>🟢 Вороги:</span>
+            <input type="range" id="enemiesCountSlider" min="1" max="30" value="15" />
+            <b id="enemiesCountVal">15</b>
+          </label>
+          <button id="btnApplyCustomSquad" type="button" class="ui-btn primary-btn">🚀 Почати бій</button>
+        </div>
+
+        <!-- Compact Extra Modes Strip -->
+        <div class="mode-extra-strip">
+          <span class="extra-strip-lbl">Додатково:</span>
+          <button type="button" class="extra-mode-chip" data-extra-mode="duel">⚔️ 1 vs 1 Дуель (P2P)</button>
+          <button type="button" class="extra-mode-chip" data-extra-mode="trench_warfare">🪖 Окопна війна</button>
+          <button type="button" class="extra-mode-chip" data-extra-mode="horde">🌊 Endless Horde</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compact Frosted-Glass P2P Multiplayer & Co-op Lobby Modal -->
+  <div id="p2pModal" class="rules-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="p2pModalTitle">
+    <div class="rules-modal-card p2p-modal-card">
+      <div class="rules-modal-header">
+        <div class="p2p-modal-title-row">
+          <h2 id="p2pModalTitle">👥 P2P Кімната та Кооп</h2>
+          <span id="netBadge" class="badge">Solo</span>
+        </div>
+        <button id="btnCloseP2PModal" class="rules-close-btn" aria-label="Закрити P2P" title="Закрити (Esc)">✖</button>
       </div>
 
-      <!-- Separate Top Status Bar (Scores, Timer, P2P, Ready, Leaderboard, Rules) -->
-      <div class="top-status-bar" id="floatingHud">
-        <!-- Left: P2P Controls -->
-        <div class="hud-left" id="p2pToolbar">
+      <div class="rules-modal-body p2p-modal-body">
+        <p class="p2p-hint">Грай з друзями без реєстрації (до <b>3 гравців</b> в одній кімнаті). Для спільного бою проти ботів обери Кооп-режим і поділись кодом кімнати!</p>
+
+        <!-- Quick Co-op / PvP Mode Picker inside P2P Lobby -->
+        <div class="p2p-quick-modes">
+          <button type="button" class="p2p-mode-btn" data-p2p-mode="coop2">🤝 Кооп 2 vs Боти</button>
+          <button type="button" class="p2p-mode-btn" data-p2p-mode="coop3">🤝 Кооп 3 vs Боти</button>
+          <button type="button" class="p2p-mode-btn" data-p2p-mode="duel">⚔️ 1 vs 1 Дуель</button>
+        </div>
+
+        <!-- Room Create / Join Controls -->
+        <div class="p2p-modal-controls" id="p2pToolbar">
           <div class="p2p-group">
-            <button id="btnCreateRoom" class="hud-p2p-btn create-btn snow-cap-btn" title="Створити P2P кімнату">+ P2P Room</button>
+            <button id="btnCreateRoom" class="hud-p2p-btn create-btn" type="button" title="Створити P2P кімнату">+ Створити кімнату</button>
             <input type="text" id="joinCodeInput" class="hud-code-input" placeholder="CODE" maxlength="6" />
-            <button id="btnJoinRoom" class="hud-p2p-btn join-btn">Join</button>
+            <button id="btnJoinRoom" class="hud-p2p-btn join-btn" type="button">Приєднатися</button>
           </div>
 
           <div id="roomBadgeContainer" class="room-badge-container hidden">
             <span id="roomCodeBadge" class="room-code">------</span>
-            <button id="btnCopyCode" class="hud-mini-btn" title="Копіювати код">📋</button>
-            <span id="roomStatusText" class="room-status">...</span>
-            <button id="btnLeaveRoom" class="hud-mini-btn leave-btn" title="Вийти">✖</button>
+            <button id="btnCopyCode" class="hud-mini-btn" type="button" title="Копіювати код">📋</button>
+            <span id="roomStatusText" class="room-status">Очікування друзів...</span>
+            <button id="btnLeaveRoom" class="hud-mini-btn leave-btn" type="button" title="Вийти з кімнати">✖</button>
           </div>
         </div>
 
-        <!-- Center: Score & Timer Capsule -->
-        <div class="hud-center">
-          <div class="hud-pill red-pill">
-            <span class="pill-dot red"></span>
-            <span>Червоні</span>
-            <b id="playerCount">4</b>
-          </div>
-
-          <div class="hud-center-pill" id="spawnBadge">
-            <span>⏳</span>
-            <b id="spawnTimer">8.0s</b>
-          </div>
-
-          <div class="hud-pill green-pill">
-            <b id="enemyCount">4</b>
-            <span>Зелені</span>
-            <span class="pill-dot green"></span>
-          </div>
-        </div>
-
-        <!-- Right: Ready Button (Placement Phase), Solo Pause, Global Leaderboard & Rules Triggers -->
-        <div class="hud-right">
-          <button id="btnReady" class="hud-ready-btn snow-cap-btn hidden" title="Підтвердити розстановку та почати бій">✅ Готовий!</button>
-          <button id="btnPause" class="hud-rules-btn hud-pause-btn snow-cap-btn" title="Пауза в грі проти ботів (Esc або P)">⏸ Пауза</button>
-          <button id="btnLeaderboard" class="hud-rules-btn hud-leaderboard-btn snow-cap-btn" title="Глобальний рейтинг та статистика">🏆 Рекорди</button>
-          <button id="btnRules" class="hud-rules-btn snow-cap-btn" title="Відкрити правила гри">📖 Правила</button>
-        </div>
-      </div>
-
-      <!-- Compact Tactical Abilities & Cooldown Strip (Inside Top HUD Shell — 0px Canvas Overlap) -->
-      <div class="ability-strip">
-        <span class="ab-pill" title="Утримуй Space або Shift: щит із санчат/льоду (2 удари, -50% швидк., КД 10с)"><kbd>Space</kbd> <b id="abShield">🛡️ 2/2</b></span>
-        <span class="ab-pill" title="Клавіша C: побудувати снігову стіну 45 HP (1.5с, макс 2/команду)"><kbd>C</kbd> <b id="abWall">🧱 0/2</b></span>
-        <span class="ab-pill" title="Клавіша X: розлити слизький лід — вороги ковзають і б'ються об укриття (1с оглушення)"><kbd>X</kbd> <b id="abIce">🧊 Лід</b></span>
-        <span class="ab-pill" title="Клавіша Q: крижана брила котиться прямо і збиває всіх ворогів (КД 12с)"><kbd>Q</kbd> <b id="abBoulder">🎳 Брила</b></span>
-        <span class="ab-pill" title="Клавіша F: поштовх/умивання снігом у ближньому бою (<25px) АБО гарячий термос союзнику (+35 HP)"><kbd>F</kbd> <b id="abThermos">💥 Поштовх / ☕</b></span>
-        <span class="ab-pill hint-ab" title="Клавіша G або клік по турелі в «Обороні фортеці»: сніговий кулемет (10/с, утримуй ЛКМ)"><kbd>G</kbd> <b>🔫 Кулемет</b></span>
-        <span class="ab-pill hint-ab" title="Швидкий 3-кратний клік ЛКМ випускає 3 сніжки-сльоту віялом"><kbd>3×ЛКМ</kbd> <b>💦 Віяло</b></span>
-        <span class="ab-pill hint-ab" title="Пауза у грі проти ботів (Esc або P)"><kbd>Esc/P</kbd> <b>⏸ Пауза</b></span>
-      </div>
-    </div>
-
-    <!-- Frosted Ice-Glass Framed Battlefield Stage (Starts Strictly Below Menu — 0px Overlap) -->
-    <div class="frost-canvas-frame">
-      <div class="canvas-wrapper">
-        <canvas id="gameCanvas" width="1280" height="720"></canvas>
-
-        <!-- Singleplayer Pause Frosted-Glass Overlay (Solo / Bot Matches Only) -->
-        <div id="pauseOverlay" class="pause-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
-          <div class="pause-card">
-            <h2 id="pauseTitle">⏸ Гра на паузі</h2>
-            <p class="pause-sub">Натисніть Esc, P або «Продовжити», щоб повернутися в бій</p>
-            <div class="pause-actions">
-              <button id="btnPauseResume" class="ui-btn success-btn snow-cap-btn pause-action-btn">▶ Продовжити</button>
-              <button id="btnPauseRestart" class="ui-btn primary-btn snow-cap-btn pause-action-btn">↺ Перезапустити</button>
-              <button id="btnPauseMenu" class="ui-btn pause-menu-btn pause-action-btn">🏠 В головне меню</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Match End Win/Defeat Modal Overlay -->
-        <div id="statusBanner" class="status-banner hidden">
-          <h2 id="bannerTitle">Червоні Перемогли!</h2>
-          <p id="bannerDesc">Усі бійці супротивника переможені!</p>
-          <div id="bannerStats" class="banner-stats"></div>
-          <div class="banner-save-row">
-            <input type="text" id="bannerNameInput" class="lb-name-input" placeholder="Твій нікнейм" maxlength="18" />
-            <button id="btnBannerSaveScore" class="ui-btn save-score-btn snow-cap-btn">🏆 Зберегти рекорд</button>
-          </div>
-          <span id="bannerSaveStatus" class="lb-status-msg"></span>
-          <button id="bannerActionBtn" class="ui-btn primary-btn snow-cap-btn">↺ Грати знову</button>
+        <!-- Connected Players Roster (P1 Gold, P2 Cyan, P3 Lime) -->
+        <div class="p2p-roster-box">
+          <div class="p2p-roster-title">Гравці в кімнаті (до 3 гравців)</div>
+          <ul id="p2pPlayersList" class="p2p-players-list">
+            <li class="p2p-player-row">
+              <span class="p2p-slot-dot slot-1">P1</span>
+              <span class="p2p-player-name">Сніговик (Хост)</span>
+              <span class="p2p-player-team">🔴 Червоні</span>
+            </li>
+          </ul>
         </div>
       </div>
     </div>

@@ -19,7 +19,18 @@ export enum UnitState {
 
 export type ObstacleType = 'snowbank' | 'pinetree' | 'wall' | 'rock';
 
-export type GameMode = 'solo' | 'fortress_defense' | 'assault' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
+export type GameMode = 'solo' | 'fortress_defense' | 'assault' | 'coop2' | 'coop3' | 'duel' | 'team' | 'horde' | 'defense_line' | 'trench_warfare';
+
+export type CoopStyle = 'squad' | 'waves';
+
+export interface CoopLobbyPlayer {
+  slot: 1 | 2 | 3;
+  peerId: string;
+  nick: string;
+  team: Team;
+  unitId: number | null;
+  ready: boolean;
+}
 
 export type BattleSizePreset = 'classic' | 'platoon' | 'custom';
 
@@ -145,6 +156,9 @@ export interface UnitSyncData {
   // Localized Limb Injuries (Leg 4s -60% speed, Arm 3.5s no throwing)
   legInjuryTimer?: number;
   armInjuryTimer?: number;
+  // Co-op Human Hero Slot (1=Gold, 2=Cyan, 3=Lime) & Nickname
+  playerSlot?: 1 | 2 | 3;
+  playerNick?: string;
 }
 
 export interface PlayerSnowWall {
@@ -311,6 +325,12 @@ export interface GameStateSync {
   movableShields?: MovableSledShield[];
   icePatches?: SlipperyIcePatch[];
   iceBoulders?: IceBoulderData[];
+  // Co-op Multiplayer State (up to 3 human heroes on Team Red)
+  coopPlayers?: CoopLobbyPlayer[];
+  coopBotCount?: number;
+  coopStyle?: CoopStyle;
+  fortressWave?: number;
+  fortressReserveCharge?: number;
 }
 
 export interface GuestAbilityInputs {
@@ -337,9 +357,11 @@ export interface GuestInputAim {
 }
 
 export type NetworkMessage =
-  | { type: 'LOBBY_UPDATE'; roomCode: string; mode: GameMode; difficulty: AIDifficulty; mapId: number; guestConnected: boolean }
-  | { type: 'START_MATCH'; mode: GameMode; difficulty: AIDifficulty; mapId: number }
+  | { type: 'LOBBY_UPDATE'; roomCode: string; mode: GameMode; difficulty: AIDifficulty; mapId: number; guestConnected: boolean; coopPlayers?: CoopLobbyPlayer[]; coopBotCount?: number; coopStyle?: CoopStyle }
+  | { type: 'START_MATCH'; mode: GameMode; difficulty: AIDifficulty; mapId: number; coopBotCount?: number; coopStyle?: CoopStyle }
   | { type: 'STATE_SYNC'; state: GameStateSync }
+  | { type: 'PLAYER_HELLO'; nick: string }
+  | { type: 'ASSIGN_SLOT'; slot: 1 | 2 | 3; team: Team; unitId: number | null; players: CoopLobbyPlayer[] }
   | { type: 'GUEST_INPUT'; selectedUnitId: number | null; keys: GuestInputKeys; aim: GuestInputAim; abilities?: GuestAbilityInputs }
   | { type: 'INPUT_MOVE'; unitId: number; tx: number; ty: number }
   | { type: 'INPUT_PLACE_UNIT'; unitId: number; x: number; y: number }

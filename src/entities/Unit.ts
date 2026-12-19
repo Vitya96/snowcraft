@@ -99,6 +99,10 @@ export class Unit {
   // Staggered Swarm AI throw timer (0.5-2.0s jitter for large battles)
   public swarmThrowTimer: number = 0.5 + Math.random() * 1.8;
 
+  // Co-op Human Hero Slot (1=Gold, 2=Cyan, 3=Lime) & Display Nickname
+  public playerSlot?: 1 | 2 | 3;
+  public playerNick?: string;
+
   // Corpse persistence (horde mode)
   public corpseTimer: number = 0;
   public snowAccum: number = 0;
